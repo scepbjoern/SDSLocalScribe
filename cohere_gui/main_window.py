@@ -6,24 +6,28 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date
 from typing import List, Optional
 
 from PySide6.QtCore import Qt
-from qfluentwidgets import FluentIcon, FluentWindow, InfoBar, InfoBarPosition, MessageBox, NavigationItemPosition
+from qfluentwidgets import (FluentIcon, FluentWindow, InfoBar, InfoBarPosition, MessageBox, NavigationItemPosition,
+                            PlainTextEdit)
 
 from cohere_asr.model_files import local_model_dir
-from cohere_asr.subtitle_writers import existing_targets, write_subtitles
+from cohere_asr.export_names import InvalidExportName
+from cohere_asr.subtitle_writers import plan_subtitles, replacements, write_planned
 from cohere_asr.transcriber import CohereTranscriber, LoadOptions
 from cohere_asr.request import TranscriptionRequest
 from cohere_asr.transcript import Transcript
 
 from .app_icon import app_icon
+from .export_dialog import ExportNameDialog
 from .i18n import tr
 from .model_page import ModelPage
 from .model_session import ModelSession
 from .profile_bar import ProfileBar
 from .results_page import ResultsPage
-from .settings import AppSettings, save_settings
+from .settings import AppSettings, load_name_template, save_name_template, save_settings
 from .settings_page import SettingsPage
 from .time_text import format_duration
 from .transcribe_page import TranscribePage
@@ -34,6 +38,8 @@ from .workers import TranscribeWorker
 class PendingBatch:
     paths: List[str]
     request: TranscriptionRequest
+    profile_name: str
+    start_date: str
 
 
 log = logging.getLogger(__name__)
@@ -47,12 +53,14 @@ class MainWindow(FluentWindow):
         self.model = ModelSession(self)
         self.transcribe_worker: Optional[TranscribeWorker] = None
         self.pending_batch: Optional[PendingBatch] = None  # Start was pressed before the model was loaded
+        self.running_batch: Optional[PendingBatch] = None
         self.finished_count = 0
         self.failed_count = 0
 
         self.model_page = ModelPage(self)
         self.transcribe_page = TranscribePage(self)
         self.results_page = ResultsPage(self)
+        self.results_page.name_template = load_name_template(settings_file)
         self.settings_page = SettingsPage(settings_file, self)
         self.pages = (self.model_page, self.transcribe_page, self.results_page, self.settings_page)
         self._add_navigation()
@@ -83,6 +91,7 @@ class MainWindow(FluentWindow):
         self.transcribe_page.start_requested.connect(self.start_transcription)
         self.transcribe_page.cancel_requested.connect(self.cancel_transcription)
         self.results_page.export_requested.connect(self.export)
+        self.results_page.file_names.clicked.connect(self._configure_names)
         self.results_page.invalid_time.connect(lambda text: self._notify_error(tr("results.bad_time", value=text)))
 
     # --- model ------------------------------------------------------------------------------------
@@ -144,7 +153,8 @@ class MainWindow(FluentWindow):
             self._notify_error(tr("transcribe.no_files"))
             return
         # The files and options are fixed now, so edits made while the model loads do not change this batch.
-        batch = PendingBatch(paths, self.transcribe_page.request())
+        batch = PendingBatch(paths, self.transcribe_page.request(), self.settings.active_profile,
+                             date.today().isoformat())
         options = self._chosen_load_options()
         if self.model.has_loaded(options):
             try:
@@ -172,6 +182,7 @@ class MainWindow(FluentWindow):
             self._show_batch_cancelled()
 
     def _run_worker(self, batch: PendingBatch) -> None:
+        self.running_batch = batch
         paths = batch.paths
         self.finished_count = self.failed_count = 0
         self.batch_started = time.monotonic()
@@ -200,6 +211,8 @@ class MainWindow(FluentWindow):
 
     def _on_file_done(self, transcript: Transcript) -> None:
         self.finished_count += 1
+        transcript.profile_name = self.running_batch.profile_name
+        transcript.start_date = self.running_batch.start_date
         self.results_page.add_transcript(transcript)
         name = self.track_labels[transcript.source_path, transcript.audio_track]
         self.transcribe_page.add_log_line(tr("transcribe.file_done", name=name,
@@ -231,6 +244,7 @@ class MainWindow(FluentWindow):
         self._show_batch_cancelled()
 
     def _end_batch(self) -> None:
+        self.running_batch = None
         self.transcribe_worker = None
         self._unlock_controls()
         self.transcribe_page.stop_running()
@@ -240,6 +254,18 @@ class MainWindow(FluentWindow):
 
     # --- export -----------------------------------------------------------------------------------
 
+    def _configure_names(self) -> None:
+        page = self.results_page
+        dialog = ExportNameDialog(self, page.all_transcripts(), page.file_choice.currentData(), page.export_options())
+        try:
+            if dialog.exec() and dialog.yesButton.isEnabled() and dialog.template != page.name_template:
+                save_name_template(self.settings_file, dialog.template)
+                page.name_template = dialog.template
+        except OSError:
+            self._notify_error(tr("names.save_failed"))
+        finally:
+            dialog.deleteLater()
+
     def export(self, transcripts: List[Transcript]) -> None:
         options = self.results_page.export_options()
         if not options.formats:
@@ -248,12 +274,16 @@ class MainWindow(FluentWindow):
         # Output names are given out over every result, so exporting one file alone picks the same
         # name ("talk (2)") as exporting all of them, and never another recording's file.
         everything = self.results_page.all_transcripts()
-        if not self._may_replace(existing_targets(transcripts, options, everything)):
-            return
         try:
-            written = write_subtitles(transcripts, options, everything)
+            plan = plan_subtitles(transcripts, options, everything)
+            if not self._may_replace(replacements(plan)):
+                return
+            written = write_planned(plan, options)
+        except InvalidExportName as error:
+            self._notify_error(tr(f"names.{error}"), title=tr("names.title"))
+            return
         except OSError as error:
-            log.error("export failed: %s", error)
+            log.error("export failed: %s", type(error).__name__)
             self._notify_error(str(error), title=tr("results.export_failed"))
             return
         self._notify_success("\n".join(written), title=tr("results.exported", count=len(written)))
@@ -262,10 +292,19 @@ class MainWindow(FluentWindow):
         """Ask before an export replaces files, which may hold the user's own corrections."""
         if not existing:
             return True
-        names = "\n".join(os.path.basename(path) for path in existing[:10])
-        more = "\n…" if len(existing) > 10 else ""
-        question = MessageBox(tr("results.replace_title", count=len(existing)), names + more, self)
-        return bool(question.exec())
+        title = tr("results.replace_title", count=len(existing))
+        question = MessageBox(title, "", self)
+        question.contentLabel.hide()
+        paths = PlainTextEdit()
+        paths.setAccessibleName(title)
+        paths.setReadOnly(True)
+        paths.setFixedSize(560, min(260, 72 + 24 * len(existing)))
+        paths.setPlainText("\n".join(existing))
+        question.textLayout.addWidget(paths)
+        question.cancelButton.setFocus()
+        confirmed = bool(question.exec())
+        question.deleteLater()
+        return confirmed
 
     # --- window -----------------------------------------------------------------------------------
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from html import escape
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
+from .export_names import export_base_paths, unique_base_paths
 from .timecode import split_time
 from .transcript import SubtitleLine, Transcript
 
@@ -18,14 +19,23 @@ class ExportOptions:
     output_dir: Optional[str] = None  # None: next to each source file
     encoding: str = "utf-8"
     renderers: Mapping[str, "Renderer"] = field(default_factory=lambda: RENDERERS)  # or WORD_TIMED_RENDERERS
+    name_template: Optional[str] = None
+
+
+ExportPlan = List[Tuple[Transcript, str, str]]
 
 
 def write_subtitles(transcripts: List[Transcript], options: ExportOptions,
                     named_among: Optional[List[Transcript]] = None) -> List[str]:
     """Write every transcript in every format, replacing files of the same name; returns the paths written.
     Output names are made unique over `named_among` (default: `transcripts`)."""
+    return write_planned(plan_subtitles(transcripts, options, named_among), options)
+
+
+def write_planned(plan: ExportPlan, options: ExportOptions) -> List[str]:
+    """Use the exact paths presented for overwrite confirmation."""
     written = []
-    for transcript, path, subtitle_format in _planned_files(transcripts, options, named_among or transcripts):
+    for transcript, path, subtitle_format in plan:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _replace_file(path, options.renderers[subtitle_format](_without_empty_lines(transcript)), options.encoding)
         written.append(path)
@@ -35,23 +45,16 @@ def write_subtitles(transcripts: List[Transcript], options: ExportOptions,
 def existing_targets(transcripts: List[Transcript], options: ExportOptions,
                      named_among: Optional[List[Transcript]] = None) -> List[str]:
     """The files that `write_subtitles` would replace."""
-    planned = _planned_files(transcripts, options, named_among or transcripts)
-    return [path for _, path, _ in planned if os.path.exists(path)]
+    return replacements(plan_subtitles(transcripts, options, named_among))
 
 
-def _planned_files(transcripts: List[Transcript], options: ExportOptions,
-                   named_among: List[Transcript]) -> List[Tuple[Transcript, str, str]]:
-    # Keep the original name for track 1 even when more tracks arrive later.
-    # Apply suffixes before collision resolution (a source can itself be called talk_track-2).
-    bases = []
-    for result in named_among:
-        base = _source_base(result.source_path, options.output_dir)
-        if result.audio_track != 1:
-            base += f"_track-{result.audio_track}"
-        if result.version != 1:
-            base += f"_v{result.version}"
-        bases.append(base)
-    base_of = dict(zip((result.key for result in named_among), _unique_paths(bases)))
+def replacements(plan: ExportPlan) -> List[str]:
+    return [path for _, path, _ in plan if os.path.lexists(path)]
+
+
+def plan_subtitles(transcripts: List[Transcript], options: ExportOptions,
+                   named_among: Optional[List[Transcript]] = None) -> ExportPlan:
+    base_of = export_base_paths(named_among or transcripts, options.output_dir, options.name_template)
     return [(transcript, f"{base_of[transcript.key]}.{subtitle_format}", subtitle_format)
             for transcript in transcripts
             for subtitle_format in options.formats]
@@ -65,7 +68,7 @@ def _without_empty_lines(transcript: Transcript) -> Transcript:
 
 def _replace_file(path: str, text: str, encoding: str) -> None:
     # Written beside the target first, so a failed write (a full disk) leaves the old file whole.
-    handle, partial_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path), suffix=".partial")
+    handle, partial_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix="sls-", suffix=".partial")
     try:
         with open(handle, "w", encoding=encoding, newline="\n") as partial_file:
             partial_file.write(text)
@@ -73,29 +76,6 @@ def _replace_file(path: str, text: str, encoding: str) -> None:
     finally:
         if os.path.exists(partial_path):
             os.remove(partial_path)
-
-
-def unique_base_paths(source_paths: List[str], output_dir: Optional[str]) -> List[str]:
-    """Output paths without extension. Sources that share a name ("a/talk.wav", "b/talk.mp4") would
-    overwrite each other in one output folder, so later ones get " (2)", " (3)", ... appended."""
-    return _unique_paths([_source_base(path, output_dir) for path in source_paths])
-
-
-def _source_base(path: str, output_dir: Optional[str]) -> str:
-    folder = output_dir or os.path.dirname(os.path.abspath(path))
-    return os.path.join(folder, os.path.splitext(os.path.basename(path))[0])
-
-
-def _unique_paths(candidates: List[str]) -> List[str]:
-    taken = set()
-    bases = []
-    for candidate in candidates:
-        base, copy_number = candidate, 2
-        while os.path.normcase(os.path.abspath(base)) in taken:
-            base, copy_number = f"{candidate} ({copy_number})", copy_number + 1
-        taken.add(os.path.normcase(os.path.abspath(base)))
-        bases.append(base)
-    return bases
 
 
 def to_srt(transcript: Transcript) -> str:

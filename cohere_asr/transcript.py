@@ -40,6 +40,8 @@ class Transcript:
     audio_track: int = 1  # one-based among audio streams only
     audio_digest: bytes = field(default=b"", repr=False, compare=False)  # in-memory playback check
     version: int = 1
+    profile_name: str = ""
+    start_date: str = ""  # local ISO date when Start was pressed
 
     @property
     def key(self) -> ResultKey:

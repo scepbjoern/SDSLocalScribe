@@ -6,9 +6,9 @@ import os
 import unicodedata
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QIODevice, QSaveFile, QStandardPaths
 
 from cohere_asr.chinese_script import ChineseScript
 from cohere_asr.languages import LANGUAGE_NAMES
@@ -137,3 +137,23 @@ def save_settings(settings: AppSettings, path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as settings_file:
         json.dump(asdict(settings), settings_file, ensure_ascii=False, indent=2)
+
+
+def load_name_template(settings_file: str) -> Optional[str]:
+    """Older versions rewrite settings.json, discarding unknown fields."""
+    try:
+        data = json.loads(Path(settings_file).with_name("export-names.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("template"), str):
+        return data["template"]
+    return None
+
+
+def save_name_template(settings_file: str, template: Optional[str]) -> None:
+    path = Path(settings_file).with_name("export-names.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps({"template": template}, ensure_ascii=False).encode("utf-8")
+    target = QSaveFile(str(path))
+    if not target.open(QIODevice.OpenModeFlag.WriteOnly) or target.write(data) != len(data) or not target.commit():
+        raise OSError(target.errorString())

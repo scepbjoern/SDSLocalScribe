@@ -319,6 +319,101 @@ STRINGS: Dict[str, Dict[str, str]] = {
     },
     "results.export_current": {"zh_TW": "匯出目前結果", "zh_CN": "导出当前结果", "en": "Export current"},
     "results.export_all": {"zh_TW": "匯出全部", "zh_CN": "导出全部", "en": "Export all"},
+    "names.title": {
+        "zh_TW": "檔名…",
+        "zh_CN": "文件名…",
+        "en": "File names…",
+    },
+    "names.label": {
+        "zh_TW": "所有設定檔的檔名規則（不含副檔名）",
+        "zh_CN": "所有配置方案的文件名规则（不含扩展名）",
+        "en": "File name pattern for all profiles (without extension)",
+    },
+    "names.default": {
+        "zh_TW": "預設 · 原始檔名，必要時附加音軌和版本",
+        "zh_CN": "默认 · 源文件名，按需添加音轨和版本",
+        "en": "Default · source name with track and version as needed",
+    },
+    "names.reset": {
+        "zh_TW": "還原預設值",
+        "zh_CN": "恢复默认值",
+        "en": "Restore default",
+    },
+    "names.source": {
+        "zh_TW": "原始檔名（不含副檔名）",
+        "zh_CN": "源文件名（不含扩展名）",
+        "en": "Source name without extension",
+    },
+    "names.profile": {
+        "zh_TW": "開始時的設定檔（未選取時為 manual）",
+        "zh_CN": "开始时的配置方案（未选择时为 manual）",
+        "en": "Profile at Start (manual if none)",
+    },
+    "names.track": {
+        "zh_TW": "音軌編號，從 1 開始",
+        "zh_CN": "音轨编号，从 1 开始",
+        "en": "Audio track number, starting at 1",
+    },
+    "names.version": {
+        "zh_TW": "結果版本，從 1 開始",
+        "zh_CN": "结果版本，从 1 开始",
+        "en": "Result version, starting at 1",
+    },
+    "names.date": {
+        "zh_TW": "按下開始時的本機日期（YYYY-MM-DD）",
+        "zh_CN": "按下开始时的本地日期（YYYY-MM-DD）",
+        "en": "Local date when Start was pressed (YYYY-MM-DD)",
+    },
+    "names.language": {
+        "zh_TW": "結果的語言代碼（例如 en）",
+        "zh_CN": "结果的语言代码（例如 en）",
+        "en": "Result language code (e.g. en)",
+    },
+    "names.hint": {
+        "zh_TW": "按一下欄位即可插入。自動加上副檔名，重複時加上 (2) 等編號。",
+        "zh_CN": "点击字段即可插入。自动添加扩展名，重名时加上 (2) 等编号。",
+        "en": "Click a field to insert it. Extensions and duplicate numbers such as (2) are automatic.",
+    },
+    "names.preview": {
+        "zh_TW": "所選結果的檔名預覽",
+        "zh_CN": "所选结果的文件名预览",
+        "en": "Preview for the selected result",
+    },
+    "names.example": {
+        "zh_TW": "尚無結果，以下為範例",
+        "zh_CN": "暂无结果，以下为示例",
+        "en": "Example without results",
+    },
+    "names.placeholder": {
+        "zh_TW": "欄位不明或大括號不成對。請使用上方按鈕插入欄位。",
+        "zh_CN": "字段未知或大括号不匹配。请使用上方按钮插入字段。",
+        "en": "Unknown field or unmatched brace. Use the buttons above to insert fields.",
+    },
+    "names.empty": {
+        "zh_TW": "請輸入檔名或還原預設值。",
+        "zh_CN": "请输入文件名或恢复默认值。",
+        "en": "Enter a file name or restore the default.",
+    },
+    "names.invalid": {
+        "zh_TW": "請勿使用路徑、特殊字元 < > : \" / \\ ? * | 或控制字元。結尾不得為空格或句點。",
+        "zh_CN": "请勿使用路径、特殊字符 < > : \" / \\ ? * | 或控制字符。结尾不能是空格或句点。",
+        "en": "Use a single file name without paths, special characters < > : \" / \\ ? * |, control characters or a final space or dot.",
+    },
+    "names.reserved": {
+        "zh_TW": "結果使用了 Windows 保留名稱。請在檔名開頭加上文字。",
+        "zh_CN": "结果使用了 Windows 保留名称。请在文件名开头添加文字。",
+        "en": "A result has a reserved Windows name. Add a prefix to the pattern.",
+    },
+    "names.length": {
+        "zh_TW": "檔名過長。請縮短規則或減少欄位。",
+        "zh_CN": "文件名过长。请缩短规则或减少字段。",
+        "en": "A file name is too long. Shorten the pattern or use fewer fields.",
+    },
+    "names.save_failed": {
+        "zh_TW": "無法儲存檔名規則。請檢查設定資料夾權限。",
+        "zh_CN": "无法保存文件名规则。请检查设置文件夹权限。",
+        "en": "Could not save the file name pattern. Check the settings folder permissions.",
+    },
     "results.no_format": {"zh_TW": "請至少勾選一種格式。", "zh_CN": "请至少勾选一种格式。", "en": "Pick at least one format."},
     "results.exported": {"zh_TW": "已匯出 {count} 個檔案", "zh_CN": "已导出 {count} 个文件", "en": "Exported {count} files"},
     "results.replace_title": {

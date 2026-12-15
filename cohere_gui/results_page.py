@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QHBoxLa
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, PushButton, SwitchButton,
                             TableWidget, themeColor)
 
+from cohere_asr.export_names import export_base_paths
 from cohere_asr.subtitle_writers import RENDERERS, SUBTITLE_FORMATS, WORD_TIMED_RENDERERS, ExportOptions
 from cohere_asr.transcript import ResultKey, SubtitleLine, Transcript
 
@@ -107,6 +108,7 @@ class ResultsPage(Page):
     def __init__(self, parent=None):
         super().__init__("resultsPage", tr("results.title"), parent)
         self.transcripts: Dict[ResultKey, Transcript] = {}
+        self.name_template = None
         self._edited = set()
         self._build_editor_card()
         self._build_export_card()
@@ -178,6 +180,8 @@ class ResultsPage(Page):
         actions.addWidget(self.export_current)
         actions.addWidget(self.export_all)
         actions.addStretch(1)
+        self.file_names = PushButton(tr("names.title"))
+        actions.addWidget(self.file_names)
         rows.addLayout(actions)
 
     # --- transcripts ------------------------------------------------------------------------------
@@ -235,7 +239,12 @@ class ResultsPage(Page):
     def export_options(self) -> ExportOptions:
         renderers = WORD_TIMED_RENDERERS if self.word_timing.isChecked() else RENDERERS
         return ExportOptions(self.selected_formats(), self.output_dir.folder() or None, self.encoding.currentData(),
-                             renderers)
+                             renderers, self.name_template)
+
+    def suggested_basename(self, result: Transcript) -> str:
+        """The concrete result's export name, without its folder or format extension."""
+        paths = export_base_paths(self.all_transcripts(), self.output_dir.folder(), self.name_template)
+        return os.path.basename(paths[result.key])
 
     def _selected(self):
         return self.transcripts.get(self.file_choice.currentData())

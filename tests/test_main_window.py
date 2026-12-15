@@ -13,9 +13,9 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import Qt, QThread, Signal  # noqa: E402
+from PySide6.QtCore import Qt, QThread, QTimer, Signal  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLineEdit  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QPushButton  # noqa: E402
 
 import CohereTranscribeGUI as gui  # noqa: E402
 import cohere_gui.model_session as model_session  # noqa: E402
@@ -26,7 +26,8 @@ from cohere_asr.subtitle_writers import SUBTITLE_FORMATS, WORD_TIMED_RENDERERS  
 from cohere_asr.audio import SAMPLING_RATE  # noqa: E402
 from cohere_asr.transcriber import CohereTranscriber  # noqa: E402
 from cohere_asr.transcript import PieceTranscript, SubtitleLine, Transcript  # noqa: E402
-from cohere_gui.i18n import set_language, tr  # noqa: E402
+from cohere_gui.export_dialog import ExportNameDialog  # noqa: E402
+from cohere_gui.i18n import UI_LANGUAGES, set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
 from cohere_gui.profile_bar import ProfileConfirmationDialog, ProfileNameDialog  # noqa: E402
@@ -344,6 +345,18 @@ class ProfilesTest(WindowTestCase):
         self.window.transcribe_page.apply_settings(profile)
         with mock.patch.object(self.bar, "_ask_name", return_value=name):
             self.bar.save_button.click()
+
+    def test_result_remembers_start_profile_and_date_after_switching(self):
+        with mock.patch("cohere_gui.main_window.date") as clock:
+            clock.today.return_value.isoformat.return_value = "2026-01-01"
+            self.press_start()
+        self.assertTrue(wait_until(lambda: not self.window.transcribe_page.running))
+        self.bar.choice.setCurrentIndex(0)
+        self.assertEqual(self.window.settings.active_profile, "Zürich")
+        page = self.window.results_page
+        page.name_template = "{profile}_{date}_{language}"
+        [result] = page.all_transcripts()
+        self.assertEqual(page.suggested_basename(result), "東京_2026-01-01_en")
 
     def test_name_dialog_rejects_blanks_and_equivalent_names(self):
         dialog = ProfileNameDialog(self.window, self.bar.profiles, "東京")
@@ -928,7 +941,7 @@ class ResultsChoiceTest(WindowTestCase):
         self.assertEqual((self.window.width(), self.window.height()), (1100, 820))
         self.assertEqual(page.horizontalScrollBar().maximum(), 0)
         self.assertEqual(page.verticalScrollBar().maximum(), 0)
-        for widget in (page.player.slider, page.player.speed, page.table, page.export_all):
+        for widget in (page.player.slider, page.player.speed, page.table, page.export_all, page.file_names):
             self.assertTrue(widget.isVisible())
             self.assertTrue(self.window.rect().contains(widget.mapTo(self.window, widget.rect().bottomRight())))
         self.assertIsNone(page.player._job)
@@ -943,6 +956,126 @@ class ResultsChoiceTest(WindowTestCase):
                          ["Track 1 · " + name for name in (first, "intro.wav", second)])
         choice.setCurrentIndex(choice.findText("Track 1 · " + second))
         self.assertEqual(choice.currentData(), (second, 1, 1))
+
+
+class ExportDialogTest(WindowTestCase):
+    def test_dialog_fits_and_validates_in_all_languages(self):
+        self.window.show()
+        self.window.navigationInterface.expand(useAni=False)
+        page = self.window.results_page
+        self.window.switchTo(page)
+        self.assertTrue(wait_until(lambda: page.isVisible() and page.y() == 0))
+        for language in UI_LANGUAGES:
+            set_language(language)
+            dialog = ExportNameDialog(self.window, [], None, page.export_options())
+            dialog.show()
+            APP.processEvents()
+            self.assertEqual(dialog.preview.toPlainText(), "example.srt")
+            for control in (dialog.pattern, dialog.preview, dialog.reset, dialog.yesButton, dialog.cancelButton):
+                self.assertTrue(control.isVisible())
+                for point in (control.rect().topLeft(), control.rect().bottomRight()):
+                    self.assertTrue(self.window.rect().contains(control.mapTo(self.window, point)))
+            for name in ("{path}", "", "CON", "../file", "x" * 400):
+                dialog.pattern.setText(name)
+                self.assertFalse(dialog.yesButton.isEnabled())
+                self.assertTrue(dialog.preview.toPlainText())
+            dialog.reset.click()
+            next(b for b in dialog.findChildren(QPushButton) if b.text() == "{source}").click()
+            self.assertEqual(dialog.pattern.text(), "{source}")
+            self.assertTrue(dialog.yesButton.isEnabled())
+            dialog.close()
+            dialog.deleteLater()
+
+    def change_pattern(self, pattern, *, cancel=False):
+        previews = []
+
+        def edit(dialog):
+            if pattern is None:
+                dialog.reset.click()
+            else:
+                dialog.pattern.setText(pattern)
+            previews.append(dialog.preview.toPlainText())
+            if cancel or not dialog.yesButton.isEnabled():
+                dialog.cancelButton.click()
+            else:
+                dialog.yesButton.click()
+
+        original = ExportNameDialog.exec
+
+        def interact(dialog):
+            QTimer.singleShot(250, lambda: edit(dialog))
+            return original(dialog)
+
+        with mock.patch.object(ExportNameDialog, "exec", interact):
+            self.window.results_page.file_names.click()
+        return previews[0]
+
+    def test_preview_persistence_old_settings_cancel_and_reset(self):
+        self.window.show()
+        page = self.window.results_page
+        path = self.window.settings_file
+        sidecar = Path(path).with_name("export-names.json")
+        self.assertFalse(sidecar.exists())
+        for track in (1, 2):
+            page.add_transcript(Transcript("talk.wav", "en", 1, [], track))
+        page.format_boxes["txt"].setChecked(True)
+        self.assertEqual(self.change_pattern("{source}"), "talk (2).srt\ntalk (2).txt")
+        self.assertEqual(page.suggested_basename(page.all_transcripts()[1]), "talk (2)")
+        self.assertEqual(self.change_pattern("other", cancel=True), "other (2).srt\nother (2).txt")
+        self.window.close()
+        save_settings(AppSettings(), path)
+        self.assertNotIn("{source}", Path(path).read_text("utf-8"))
+        self.window = MainWindow(load_settings(path), path)
+        self.window.show()
+        page = self.window.results_page
+        self.assertEqual(page.name_template, "{source}")
+        page.add_transcript(Transcript("talk.wav", "en", 1, [], 2))
+        self.assertEqual(self.change_pattern(None), "talk_track-2.srt")
+        self.assertIsNone(page.name_template)
+        self.assertNotIn("{source}", sidecar.read_text("utf-8"))
+
+    def test_overwrite_prompt_lists_every_path_and_can_be_cancelled(self):
+        self.window.show()
+        paths = [str(Path(self.folder.name, str(index), "same.srt")) for index in range(12)]
+        shown = []
+
+        def cancel(dialog):
+            shown.extend(dialog.findChild(QPlainTextEdit).toPlainText().splitlines())
+            dialog.cancelButton.click()
+
+        from qfluentwidgets import MessageBox
+        original = MessageBox.exec
+
+        def interact(dialog):
+            QTimer.singleShot(250, lambda: cancel(dialog))
+            return original(dialog)
+
+        with mock.patch.object(MessageBox, "exec", interact):
+            self.assertFalse(self.window._may_replace(paths))
+        self.assertEqual(shown, paths)
+
+    def test_confirm_exact_targets_before_writing_anything(self):
+        page = self.window.results_page
+        page.name_template = "{profile}-v{version}"
+        page.output_dir.set_folder(self.folder.name)
+        for track in (1, 2, 2):
+            page.add_transcript(Transcript("talk.wav", "de", 1, [SubtitleLine(0, 1, "a")], track))
+            page.table.item(0, 2).setText(f"edit {track}")
+        expected = [str(Path(self.folder.name, f"manual-v{n}.srt")) for n in ("1", "1 (2)", "2")]
+        for path in expected[:2]:
+            Path(path).write_bytes(b"old")
+        with mock.patch.object(self.window, "_may_replace", return_value=False) as confirm:
+            page.export_all.click()
+            confirm.assert_called_once_with(expected[:2])
+            self.assertFalse(Path(expected[2]).exists())
+            select_by_data(page.file_choice, ("talk.wav", 2, 1))
+            page.export_current.click()
+            confirm.assert_called_with(expected[1:2])
+            self.assertEqual(Path(expected[1]).read_bytes(), b"old")
+            confirm.return_value = True
+            page.export_current.click()
+            self.assertIn(b"edit 2", Path(expected[1]).read_bytes())
+            self.assertEqual(Path(expected[0]).read_bytes(), b"old")
 
 
 class ResultsEditTest(WindowTestCase):

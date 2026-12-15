@@ -16,6 +16,7 @@ temp/
 *.log
 # settings file of the earlier Whisper-based version, if one is left in this folder
 fasterWhisperGUIConfig.json
+export-names.json
 
 # Editors
 .vscode/
