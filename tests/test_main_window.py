@@ -5,6 +5,8 @@ import os
 import tempfile
 import time
 import unittest
+from contextlib import chdir
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -22,7 +24,7 @@ from cohere_asr.transcript import SubtitleLine, Transcript  # noqa: E402
 from cohere_gui.i18n import set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
-from cohere_gui.settings import AppSettings  # noqa: E402
+from cohere_gui.settings import AppSettings, load_settings, save_settings  # noqa: E402
 from cohere_gui.widgets import select_by_data  # noqa: E402
 from cohere_gui.workers import TranscribeWorker  # noqa: E402
 
@@ -64,6 +66,14 @@ def wait_until(condition, seconds=5.0):
         APP.processEvents()
         time.sleep(0.01)
     return condition()
+
+
+def make_model_folder(root):
+    (root / "config.json").write_text('{"model_type": "cohere_asr_v2"}', encoding="utf-8")
+    (root / "alignment_tokenizer").mkdir()
+    for name in ("model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json",
+                 "alignment_tokenizer/tokenizer.json", "alignment_tokenizer/tokenizer_config.json"):
+        (root / name).touch()
 
 
 class WindowTestCase(unittest.TestCase):
@@ -183,6 +193,70 @@ class LifecycleTest(WindowTestCase):
             notify.assert_called_once_with(tr("model.unavailable"))
         self.assertFalse(self.window.transcribe_page.running)
         self.assertIsNone(self.window.transcribe_worker)
+
+    @mock.patch("cohere_asr.model_files.snapshot_download")
+    def test_reuse_rechecks_folder_and_cache_and_recovers_without_reloading(self, lookup):
+        root = Path(self.folder.name)
+        make_model_folder(root)
+        tokenizer = root / "alignment_tokenizer" / "tokenizer.json"
+        lookup.return_value = str(root)
+        page = self.window.model_page
+
+        def expect_blocked():
+            with mock.patch.object(self.window, "_notify_error") as notify:
+                self.press_start()
+                notify.assert_called_once_with(tr("model.unavailable"))
+            self.assertIsNone(self.window.pending_batch)
+            self.assertIsNone(self.window.transcribe_worker)
+            self.assertFalse(self.window.transcribe_page.running)
+
+        for model in (str(root), COHERE_MODEL_NAMES[0]):
+            with self.subTest(model=model):
+                page.apply_settings(AppSettings(model=model))
+                page.load_button.click()
+                self.assertTrue(wait_until(lambda: not self.window.model.is_loading()))
+                loads = FakeLoadWorker.started_loads
+                tokenizer.unlink()
+                expect_blocked()
+                tokenizer.touch()
+                if model in COHERE_MODEL_NAMES:
+                    lookup.side_effect = FileNotFoundError()
+                    expect_blocked()
+                    lookup.side_effect = None
+                self.press_start()
+                self.assertTrue(self.window.transcribe_page.running)
+                self.assertTrue(wait_until(lambda: self.window.finished_count == 1
+                                          and not self.window.transcribe_page.running))
+                self.assertEqual(FakeLoadWorker.started_loads, loads)
+        self.assertEqual(lookup.call_count, 3)
+        self.assertTrue(all(call.kwargs["local_files_only"] for call in lookup.call_args_list))
+
+    @mock.patch("cohere_asr.transcriber.AutoProcessor")
+    @mock.patch("cohere_asr.transcriber.AutoModelForSpeechSeq2Seq")
+    @mock.patch("cohere_asr.model_files.snapshot_download")
+    def test_local_folder_named_like_a_cache_id_stays_a_path_after_reopening(self, lookup, loader, processor):
+        model_session.ModelLoadWorker = self.real_worker
+        page = self.window.model_page
+        with chdir(self.folder.name):
+            relative = COHERE_MODEL_NAMES[1]
+            folder = Path(relative).absolute()
+            folder.mkdir(parents=True)
+            make_model_folder(folder)
+            select_by_data(page.model_choice, LOCAL_FOLDER_CHOICE)
+            page.local_folder.set_folder(relative)
+            page.load_button.click()
+            self.assertTrue(wait_until(lambda: self.window.model.transcriber is not None))
+            self.assertEqual(self.window.model.loaded_options.model, str(folder))
+            processor.from_pretrained.assert_called_once_with(str(folder), local_files_only=True)
+            self.assertEqual(loader.from_pretrained.call_args.args, (str(folder),))
+            page.store_settings(self.window.settings)
+            save_settings(self.window.settings, self.window.settings_file)
+        page.apply_settings(AppSettings(model=relative))
+        self.assertEqual(page.model_choice.currentData(), relative)
+        page.apply_settings(load_settings(self.window.settings_file))
+        self.assertEqual(page.model_choice.currentData(), LOCAL_FOLDER_CHOICE)
+        self.assertEqual(page.selected_model(), str(folder))
+        lookup.assert_not_called()
 
     def test_finished_workers_let_go_of_the_model(self):
         self.press_start()

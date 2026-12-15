@@ -10,6 +10,7 @@ from typing import List, Optional
 from PySide6.QtCore import Qt
 from qfluentwidgets import FluentIcon, FluentWindow, InfoBar, InfoBarPosition, MessageBox, NavigationItemPosition
 
+from cohere_asr.model_files import local_model_dir
 from cohere_asr.subtitle_writers import existing_targets, write_subtitles
 from cohere_asr.transcriber import CohereTranscriber, LoadOptions
 from cohere_asr.request import TranscriptionRequest
@@ -132,10 +133,12 @@ class MainWindow(FluentWindow):
             return
         # The files and options are fixed now, so edits made while the model loads do not change this batch.
         batch = PendingBatch(paths, self.transcribe_page.request())
-        if self.model.has_loaded(self._chosen_load_options()):
-            problem = self.model_page.selection_problem()
-            if problem:
-                self._notify_error(problem)
+        options = self._chosen_load_options()
+        if self.model.has_loaded(options):
+            try:
+                local_model_dir(options.model, options.cache_dir)
+            except (OSError, ValueError):
+                self._notify_error(tr("model.unavailable"))
                 return
             self.transcribe_page.start_running()
             self._run_worker(batch)

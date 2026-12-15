@@ -1,6 +1,8 @@
 # coding:utf-8
 """Choose the Cohere model, device and precision, and load or unload it."""
 
+import os
+
 import torch
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout
@@ -86,7 +88,11 @@ class ModelPage(Page):
 
     def selected_model(self) -> str:
         choice = self.model_choice.currentData()
-        return self.local_folder.folder() if choice == LOCAL_FOLDER_CHOICE else choice
+        if choice != LOCAL_FOLDER_CHOICE:
+            return choice
+        folder = self.local_folder.folder()
+        # Settings and load options share one string for paths and cache IDs.
+        return os.path.abspath(folder) if folder in COHERE_MODEL_NAMES else folder
 
     def selection_problem(self) -> str:
         """Why the current choice cannot be loaded, or "" when it can."""
