@@ -43,8 +43,10 @@ class CohereTranscriber:
         self.device = _torch_device(options.device)
         self.dtype = TORCH_DTYPES[options.precision] if self.device.type == "cuda" else torch.float32
         model_dir = local_model_dir(options.model, options.cache_dir)
-        self.processor = AutoProcessor.from_pretrained(model_dir)
-        self.model = AutoModelForSpeechSeq2Seq.from_pretrained(model_dir, dtype=self.dtype).to(self.device)
+        self.processor = AutoProcessor.from_pretrained(model_dir, local_files_only=True)
+        self.model = AutoModelForSpeechSeq2Seq.from_pretrained(
+            model_dir, dtype=self.dtype, local_files_only=True,
+        ).to(self.device)
         self.model.eval()
 
     def transcribe_files(self, paths: List[str], request: TranscriptionRequest, events: TranscriptionEvents) -> None:

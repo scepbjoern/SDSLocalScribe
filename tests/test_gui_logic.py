@@ -81,7 +81,14 @@ class SettingsTest(unittest.TestCase):
     def test_defaults_carry_no_personal_paths(self):
         defaults = AppSettings()
         self.assertEqual((defaults.cache_dir, defaults.output_dir), ("", ""))
-        self.assertTrue(defaults.model.startswith("CohereLabs/"))
+        self.assertEqual(defaults.model, "")
+
+    def test_invalid_model_settings_require_a_new_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            for saved in ([], {"model": None}, {"model": 1}, {"cache_dir": []}):
+                path.write_text(json.dumps(saved), encoding="utf-8")
+                self.assertEqual(load_settings(str(path)), AppSettings())
 
 
 class TimeTextTest(unittest.TestCase):

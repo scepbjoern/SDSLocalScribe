@@ -6,12 +6,14 @@ from typing import List
 
 from PySide6.QtCore import QThread, Signal
 
+from cohere_asr.model_files import LocalModelError
 from cohere_asr.progress import Stage
 from cohere_asr.request import TranscriptionRequest
 from cohere_asr.shared_batches import Cancelled
 from cohere_asr.transcriber import CohereTranscriber, LoadOptions
 from cohere_asr.transcript import Transcript
 
+from .i18n import tr
 from .progress_estimate import (STAGE_SHARES_WITH_VOICE_DETECTION, STAGE_SHARES_WITHOUT_VOICE_DETECTION,
                                 BatchProgress)
 
@@ -29,6 +31,10 @@ class ModelLoadWorker(QThread):
     def run(self) -> None:
         try:
             self.loaded.emit(CohereTranscriber(self.options))
+        except LocalModelError:
+            self.failed.emit(tr("model.unavailable"))
+        except (OSError, ValueError) as error:
+            self.failed.emit(f"{tr('model.unavailable')}\n{error}")
         except Exception as error:  # shown to the user; the thread must not die silently
             self.failed.emit(f"{type(error).__name__}: {error}")
 

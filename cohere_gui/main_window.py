@@ -133,6 +133,10 @@ class MainWindow(FluentWindow):
         # The files and options are fixed now, so edits made while the model loads do not change this batch.
         batch = PendingBatch(paths, self.transcribe_page.request())
         if self.model.has_loaded(self._chosen_load_options()):
+            problem = self.model_page.selection_problem()
+            if problem:
+                self._notify_error(problem)
+                return
             self.transcribe_page.start_running()
             self._run_worker(batch)
             return
@@ -248,9 +252,7 @@ class MainWindow(FluentWindow):
             page.store_settings(self.settings)
         save_settings(self.settings, self.settings_file)
         if self.transcribe_worker is not None or self.model.is_loading():
-            # A model download cannot be interrupted, and a batch on the CPU can take minutes to
-            # reach a point where it stops, so waiting would leave a frozen window. Nothing is lost
-            # by ending now: settings are saved, and an interrupted download resumes next time.
+            # Model loading and CPU batches can take minutes to stop. Waiting would freeze the window.
             self.end_process_now()
         super().closeEvent(event)
 

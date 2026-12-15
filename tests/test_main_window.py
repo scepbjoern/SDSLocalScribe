@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -13,11 +14,12 @@ from PySide6.QtCore import QThread, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import cohere_gui.model_session as model_session  # noqa: E402
+from cohere_asr.model_ids import COHERE_MODEL_NAMES  # noqa: E402
 from cohere_asr.progress import Stage  # noqa: E402
 from cohere_asr.shared_batches import Cancelled  # noqa: E402
 from cohere_asr.subtitle_writers import WORD_TIMED_RENDERERS  # noqa: E402
 from cohere_asr.transcript import SubtitleLine, Transcript  # noqa: E402
-from cohere_gui.i18n import set_language  # noqa: E402
+from cohere_gui.i18n import set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
 from cohere_gui.settings import AppSettings  # noqa: E402
@@ -73,7 +75,8 @@ class WindowTestCase(unittest.TestCase):
         model_session.ModelLoadWorker = FakeLoadWorker
         FakeLoadWorker.started_loads = 0
         self.folder = tempfile.TemporaryDirectory()
-        self.window = MainWindow(AppSettings(), os.path.join(self.folder.name, "settings.json"))
+        settings = AppSettings(model=COHERE_MODEL_NAMES[0])
+        self.window = MainWindow(settings, os.path.join(self.folder.name, "settings.json"))
         self.window.transcribe_page.add_paths([os.path.join(self.folder.name, "talk.wav")])
 
     def tearDown(self):
@@ -89,6 +92,45 @@ class WindowTestCase(unittest.TestCase):
 
 
 class LifecycleTest(WindowTestCase):
+    def test_unconfigured_or_missing_folder_blocks_both_actions(self):
+        page = self.window.model_page
+        for folder in ("", os.path.join(self.folder.name, "missing"), "CohereLabs/cohere-transcribe-other"):
+            page.apply_settings(AppSettings(model=folder))
+            with self.subTest(folder=folder), mock.patch.object(self.window, "_notify_error") as notify:
+                page.load_button.click()
+                self.press_start()
+                self.assertEqual(notify.call_args_list, [mock.call(tr("model.unavailable"))] * 2)
+                self.assertFalse(self.window.transcribe_page.running)
+                self.assertEqual(FakeLoadWorker.started_loads, 0)
+                page.store_settings(self.window.settings)
+                self.assertEqual(self.window.settings.model, folder)
+
+    @mock.patch.dict(os.environ)
+    @mock.patch("cohere_asr.transcriber.AutoProcessor")
+    @mock.patch("cohere_asr.transcriber.AutoModelForSpeechSeq2Seq")
+    @mock.patch("cohere_asr.model_files.snapshot_download", side_effect=FileNotFoundError())
+    def test_saved_ids_with_no_cache_release_controls_and_show_local_choice(self, lookup, loader, processor):
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        os.environ.pop("TRANSFORMERS_OFFLINE", None)
+        model_session.ModelLoadWorker = self.real_worker
+        page = self.window.model_page
+        for model in COHERE_MODEL_NAMES:
+            page.apply_settings(AppSettings(model=model))
+            for action in (self.press_start, page.load_button.click):
+                with self.subTest(model=model, action=action), mock.patch.object(self.window, "_notify_error") as notify:
+                    action()
+                    self.assertTrue(wait_until(lambda: notify.called))
+                    notify.assert_called_once_with(tr("model.unavailable"), title=tr("model.load_failed"))
+                    self.assertEqual(lookup.call_count, 1)
+                    self.assertIs(lookup.call_args.kwargs["local_files_only"], True)
+                    lookup.reset_mock()
+                    self.assertTrue(page.load_button.isEnabled())
+                    self.assertFalse(self.window.transcribe_page.running)
+                    self.assertIsNone(self.window.pending_batch)
+                    self.assertIsNone(self.window.transcribe_worker)
+        loader.from_pretrained.assert_not_called()
+        processor.from_pretrained.assert_not_called()
+
     def test_title_bar_shows_the_app_icon(self):
         self.assertFalse(self.window.titleBar.iconLabel.pixmap().isNull())
 
@@ -127,6 +169,20 @@ class LifecycleTest(WindowTestCase):
         self.assertFalse(self.window.transcribe_page.running)
         self.assertIsNone(self.window.pending_batch)
         self.assertEqual(FakeLoadWorker.started_loads, 0)
+
+    def test_start_rechecks_a_loaded_folder_that_has_disappeared(self):
+        page = self.window.model_page
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "config.json"), "w", encoding="utf-8") as config:
+                config.write('{"model_type": "cohere_asr_v2"}')
+            page.apply_settings(AppSettings(model=folder))
+            page.load_button.click()
+            self.assertTrue(wait_until(lambda: self.window.model.transcriber is not None))
+        with mock.patch.object(self.window, "_notify_error") as notify:
+            self.press_start()
+            notify.assert_called_once_with(tr("model.unavailable"))
+        self.assertFalse(self.window.transcribe_page.running)
+        self.assertIsNone(self.window.transcribe_worker)
 
     def test_finished_workers_let_go_of_the_model(self):
         self.press_start()

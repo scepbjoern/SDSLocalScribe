@@ -1,5 +1,5 @@
 # coding:utf-8
-"""Interface language, theme and where models are downloaded."""
+"""Interface language, theme and local model cache."""
 
 from qfluentwidgets import CaptionLabel, ComboBox, Theme, setTheme
 
@@ -15,7 +15,7 @@ class SettingsPage(Page):
     def __init__(self, settings_file: str, parent=None):
         super().__init__("settingsPage", tr("settings.title"), parent)
         self._build_appearance_card()
-        self._build_download_card()
+        self._build_cache_card()
         for note in (tr("settings.settings_file", path=settings_file), tr("app.unofficial")):
             caption = CaptionLabel(note)
             caption.setWordWrap(True)
@@ -34,7 +34,7 @@ class SettingsPage(Page):
         self.theme.currentIndexChanged.connect(lambda: setTheme(THEMES[self.theme.currentData()]))
         rows.addWidget(option_row(tr("settings.theme"), self.theme))
 
-    def _build_download_card(self) -> None:
+    def _build_cache_card(self) -> None:
         rows = self.add_card()
         self.cache_dir = FolderPicker(tr("settings.cache_dir.placeholder"))
         rows.addWidget(option_row(tr("settings.cache_dir"), self.cache_dir))

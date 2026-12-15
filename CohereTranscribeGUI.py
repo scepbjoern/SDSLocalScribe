@@ -6,6 +6,12 @@ import os
 import sys
 import threading
 
+# Keep optional Hub features local even when a dependency starts its own lookup.
+if __name__ == "__main__":
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    os.environ["USE_HUB_KERNELS"] = "0"
+
 from PySide6.QtWidgets import QApplication
 
 from cohere_gui.app_icon import app_icon
@@ -37,7 +43,7 @@ def main() -> int:
 
 def _give_a_windowed_build_output_streams() -> None:
     # The released .exe has no console, so sys.stdout and sys.stderr are None; libraries that print
-    # progress (the model download's progress bar) would then fail with AttributeError.
+    # progress would then fail with AttributeError.
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))

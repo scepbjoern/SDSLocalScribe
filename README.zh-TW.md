@@ -14,11 +14,12 @@
 
 ## 下載與安裝（Windows）
 
+> 如需只載入本機模型，請[從原始碼執行本版本](#從原始碼執行)。下方連結的上游 Windows 版本可能會自動下載模型。
+
 1. 到[最新版本](https://github.com/nbswords/cohere-transcribe-gui/releases/latest)下載**兩個** .zip 檔：`….part1.zip` 和 `….part2.zip`。
 2. 兩個檔都**解壓縮到同一個資料夾**：在檔案上按右鍵 →「全部解壓縮」→ 兩次都選同一個目的地。
 3. 打開 `CohereTranscribeGUI` 資料夾，雙擊 **CohereTranscribeGUI.exe**。
    如果出現「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」。
-4. 加入檔案，按 **開始轉錄**。第一次會自動下載模型（約 4.3 GB），請稍候。
 
 > 為什麼是兩個檔？程式約 5 GB，而 GitHub 每個檔案最大 2 GB。
 
@@ -44,9 +45,11 @@
 
 ![轉錄頁](docs/images/transcribe-zh_TW.png)
 
+第一次轉錄前，開啟 **模型 → 本機資料夾…**，選擇完整的 Cohere Transcribe 2.0（2B 或 nano）模型資料夾，其中應包含 `config.json`、權重、處理器和分詞器檔案以及 `alignment_tokenizer/`。2B 和 nano 選項只讀取本機 Hugging Face 快取中經過測試的版本。本版本的 **開始轉錄** 和 **載入模型** 均不會下載模型。
+
 1. **轉錄**：加入檔案（也可以直接拖進視窗），選擇語言，按 **開始轉錄**。
 2. **結果與匯出**：檢查字幕，雙擊可以修改。勾選格式後按匯出，字幕會存在原始檔案旁邊。
-3. **模型**（不一定要用）：改用較快的 nano 模型，或改用 CPU。
+3. **模型**：切換模型或改用 CPU。
 4. **設定**（左下角齒輪）：介面語言、淺色或深色外觀。
 
 小技巧：
@@ -61,7 +64,7 @@
 
 | 問題 | 解決方式 |
 | --- | --- |
-| 模型下載失敗或很慢 | 再按一次 **開始轉錄**，下載會接續。連不上 Hugging Face 時，在「命令提示字元」執行一次 `setx HF_ENDPOINT https://hf-mirror.com`，再重新開啟程式。 |
+| 本機模型缺失或不完整 | 在 **模型 → 本機資料夾…** 選擇完整的模型資料夾。使用快取時，請檢查 **設定 → 模型快取資料夾**，或直接選擇快照資料夾。 |
 | 出現「CUDA out of memory」 | 關掉其他使用顯示卡的程式，或在 **模型** 頁改用 nano。 |
 | 只用 CPU、速度很慢 | 把 NVIDIA 驅動程式更新到 570 版以上。 |
 | 進度列停住一陣子 | 通常是笑聲或拉長的聲音正在重新轉錄，等一下就會繼續。 |
@@ -87,13 +90,11 @@ Whisper 是用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.1.1
 
 ## 從原始碼執行
 
-需要 git 和 [uv](https://docs.astral.sh/uv/)。
+請在本版本的原始碼根目錄執行以下指令。需要 git 和 [uv](https://docs.astral.sh/uv/)。
 
 **Windows**（PowerShell；安裝 uv：`winget install astral-sh.uv`）：
 
 ```powershell
-git clone https://github.com/nbswords/cohere-transcribe-gui.git
-cd cohere-transcribe-gui
 .\setup_env.ps1
 .\run_gui.ps1
 ```
@@ -101,8 +102,6 @@ cd cohere-transcribe-gui
 **Linux**（安裝 uv：`curl -LsSf https://astral.sh/uv/install.sh | sh`）：
 
 ```bash
-git clone https://github.com/nbswords/cohere-transcribe-gui.git
-cd cohere-transcribe-gui
 ./setup_env.sh
 ./run_gui.sh
 ```
@@ -116,7 +115,7 @@ Linux 上視窗打不開、錯誤訊息提到 "xcb" 時，執行 `sudo apt insta
 - 測試：`.venv\Scripts\python -m unittest discover tests`（Linux：`.venv/bin/python`），不需要模型或 GPU。
 - 建置 Windows 發行版：`.\packaging\build_exe.ps1 -Version 1.0.0`，輸出到 `dist\`。
 - 設定檔：Windows 在 `%LOCALAPPDATA%\CohereTranscribeGUI`，Linux 在 `~/.config/CohereTranscribeGUI`。
-- 模型放在 Hugging Face 的標準快取，可在設定頁改位置。
+- **模型快取資料夾** 留空時使用 Hugging Face 預設快取。
 - `transformers` 固定在一個測試過的開發版 commit，因為 Cohere Transcribe 2.0 還沒進正式版。
 
 | 資料夾 | 內容 |
@@ -132,5 +131,5 @@ Linux 上視窗打不開、錯誤訊息提到 "xcb" 時，執行 `sudo apt insta
 ## 授權與致謝
 
 - 本程式源自 CheshireCC 的 [faster-whisper-GUI](https://github.com/CheshireCC/faster-whisper-GUI)，授權為 **AGPL-3.0**（見 [LICENSE](LICENSE)）。
-- [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) 由 Cohere Labs 製作（Apache-2.0），從 Hugging Face 下載，不包含在本專案中。
+- [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) 由 Cohere Labs 製作（Apache-2.0），模型檔案需另行準備。
 - 使用 [PySide6](https://doc.qt.io/qtforpython-6/)、[QFluentWidgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)、[Silero VAD](https://github.com/snakers4/silero-vad)、[OpenCC](https://github.com/yichen0831/opencc-python)。

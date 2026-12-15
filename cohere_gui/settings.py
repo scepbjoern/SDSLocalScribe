@@ -12,7 +12,6 @@ from typing import List
 
 from PySide6.QtCore import QStandardPaths
 
-from cohere_asr.model_ids import COHERE_MODEL_NAMES
 from cohere_asr.request import TranscriptionRequest
 from cohere_asr.transcriber import DEFAULT_PRECISION
 from cohere_asr.voice_detection import VoiceDetection
@@ -27,7 +26,7 @@ class AppSettings:
     theme: str = "auto"  # "auto", "light" or "dark"
     cache_dir: str = ""  # empty: the default Hugging Face cache
 
-    model: str = COHERE_MODEL_NAMES[0]  # a repo id, or a local folder
+    model: str = ""  # a local folder or a built-in model ID for cache lookup
     device: str = "cuda"
     precision: str = DEFAULT_PRECISION
 
@@ -56,6 +55,11 @@ def load_settings(path: str) -> AppSettings:
             saved = json.load(settings_file)
     except (OSError, ValueError):
         return AppSettings()
+    if not isinstance(saved, dict):
+        return AppSettings()
+    for key in ("model", "cache_dir"):
+        if not isinstance(saved.get(key, ""), str):
+            del saved[key]
     known = {item.name for item in fields(AppSettings)}
     return AppSettings(**{key: value for key, value in saved.items() if key in known})
 

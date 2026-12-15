@@ -6,13 +6,16 @@ import sys
 import tempfile
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 import numpy as np
 
 from cohere_asr.audio import SAMPLING_RATE
 from cohere_asr.chinese_script import ChineseScript, convert_lines
-from cohere_asr.model_ids import is_cohere_model
+from cohere_asr import model_files
+from cohere_asr.model_ids import TESTED_REVISIONS, is_cohere_model
 from cohere_asr.script_language import guess_language_from_text
 from cohere_asr.runaway_repeats import MAX_REPEATS, trim_runaway_repeats
 from cohere_asr.speech_chunks import MAX_PIECE_SECONDS, AudioPiece, _pack_regions, split_at_quiet_middle, split_into_pieces
@@ -307,19 +310,69 @@ def _mp3_tone(path: str, layout: str, seconds: float) -> bytes:
 
 
 class ModelFilesTest(unittest.TestCase):
-    def test_a_failed_download_reports_its_own_error_when_nothing_is_cached(self):
-        from unittest import mock
-        from cohere_asr import model_files
-        calls = [OSError("No space left on device"), FileNotFoundError("not in cache")]
-        with mock.patch.object(model_files, "snapshot_download", side_effect=calls):
-            with self.assertRaisesRegex(OSError, "No space left"):
-                model_files.local_model_dir("CohereLabs/cohere-transcribe-2.0", None)
+    def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "USE_HUB_KERNELS"):
+            os.environ.pop(name, None)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
 
-    def test_offline_falls_back_to_the_cache(self):
-        from unittest import mock
-        from cohere_asr import model_files
-        with mock.patch.object(model_files, "snapshot_download", side_effect=[ConnectionError(), "/cache/model"]):
-            self.assertEqual(model_files.local_model_dir("CohereLabs/cohere-transcribe-2.0", None), "/cache/model")
+    def make_model(self):
+        root = Path(self.folder)
+        (root / "config.json").write_text('{"model_type": "cohere_asr_v2"}', encoding="utf-8")
+        (root / "alignment_tokenizer").mkdir()
+        for name in ("model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json",
+                     "alignment_tokenizer/tokenizer.json", "alignment_tokenizer/tokenizer_config.json"):
+            (root / name).touch()
+
+    @mock.patch.object(model_files, "snapshot_download", side_effect=FileNotFoundError("not in cache"))
+    def test_missing_cache_only_tries_local_files_once(self, lookup):
+        for model, revision in TESTED_REVISIONS.items():
+            with self.subTest(model=model), self.assertRaisesRegex(model_files.LocalModelError, "local model folder"):
+                model_files.local_model_dir(model, None)
+            lookup.assert_called_once_with(model, revision=revision, cache_dir=None,
+                                           allow_patterns=model_files.MODEL_FILE_PATTERNS, local_files_only=True)
+            lookup.reset_mock()
+
+    @mock.patch.object(model_files, "snapshot_download")
+    def test_both_cached_revisions_resolve_to_the_snapshot_folder(self, lookup):
+        self.make_model()
+        lookup.return_value = self.folder
+        for model, revision in TESTED_REVISIONS.items():
+            self.assertEqual(model_files.local_model_dir(model, "cache"), self.folder)
+            lookup.assert_called_once_with(model, revision=revision, cache_dir="cache",
+                                           allow_patterns=model_files.MODEL_FILE_PATTERNS, local_files_only=True)
+            lookup.reset_mock()
+
+    @mock.patch.object(model_files, "snapshot_download")
+    def test_missing_folders_and_unknown_ids_never_trigger_a_hub_lookup(self, lookup):
+        for model in ("", "  ", self.folder, os.path.join(self.folder, "gone"), "CohereLabs/cohere-transcribe-other"):
+            with self.subTest(model=model), self.assertRaises(model_files.LocalModelError):
+                model_files.local_model_dir(model, None)
+        lookup.assert_not_called()
+
+    @mock.patch.object(model_files, "snapshot_download")
+    def test_folder_and_snapshot_need_the_word_timing_tokenizer(self, lookup):
+        self.make_model()
+        Path(self.folder, "alignment_tokenizer", "tokenizer.json").unlink()
+        lookup.return_value = self.folder
+        for model in (self.folder, *TESTED_REVISIONS):
+            with self.subTest(model=model), self.assertRaises(model_files.LocalModelError):
+                model_files.local_model_dir(model, None)
+
+    @mock.patch.object(model_files, "snapshot_download")
+    def test_transformers_only_loads_from_disk(self, lookup):
+        from cohere_asr import transcriber
+        self.make_model()
+        with mock.patch.object(transcriber, "AutoProcessor") as processor, \
+                mock.patch.object(transcriber, "AutoModelForSpeechSeq2Seq") as model:
+            engine = transcriber.CohereTranscriber(transcriber.LoadOptions(self.folder, device="cpu"))
+        lookup.assert_not_called()
+        processor.from_pretrained.assert_called_once_with(self.folder, local_files_only=True)
+        model.from_pretrained.assert_called_once_with(self.folder, dtype=engine.dtype, local_files_only=True)
 
 
 class SileroImportTest(unittest.TestCase):

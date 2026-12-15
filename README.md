@@ -14,11 +14,12 @@ This is an independent community project, not made by Cohere.
 
 ## Download and install (Windows)
 
+> For local-only loading, [run this version from source](#run-from-source). The upstream Windows release linked below may download models automatically.
+
 1. From the [latest release](https://github.com/nbswords/cohere-transcribe-gui/releases/latest), download **both** .zip files: `….part1.zip` and `….part2.zip`.
 2. Extract **both into the same folder**: right-click a file → **Extract All…** → choose the same destination both times.
 3. Open the `CohereTranscribeGUI` folder and double-click **CohereTranscribeGUI.exe**.
    If Windows says "Windows protected your PC", click **More info** → **Run anyway**.
-4. Add files and press **Start**. The first time, the app downloads the model (about 4.3 GB), so give it a moment.
 
 > Why two files? The app is about 5 GB, and GitHub allows at most 2 GB per file.
 
@@ -44,9 +45,11 @@ It does not label speakers or translate (the model does neither).
 
 ![The Transcribe page](docs/images/transcribe-en.png)
 
+Before the first transcription, open **Model → Local folder…** and select a complete Cohere Transcribe 2.0 (2B or nano) folder containing `config.json`, weights, processor and tokenizer files, and `alignment_tokenizer/`. The named 2B and nano options use only the tested revisions in the local Hugging Face cache. **Start** and **Load model** never download models in this version.
+
 1. **Transcribe**: add files (or drag them onto the window), pick the language, press **Start**.
 2. **Results & export**: check the subtitles and double-click to fix them. Tick the formats and export; subtitles are saved next to the original files.
-3. **Model** (optional): switch to the faster nano model, or to the CPU.
+3. **Model** lets you switch models or use the CPU.
 4. **Settings** (gear, bottom left): interface language and light or dark theme.
 
 Tips:
@@ -61,7 +64,7 @@ Tips:
 
 | Problem | What to do |
 | --- | --- |
-| The model download fails or is slow | Press **Start** again; the download resumes. If Hugging Face is blocked where you are, run `setx HF_ENDPOINT https://hf-mirror.com` once in a Command Prompt, then reopen the app. |
+| Local model missing or incomplete | Choose a complete model folder under **Model → Local folder…**. For a cached model, check **Settings → Model cache folder** or select its snapshot folder directly. |
 | "CUDA out of memory" | Close other programs that use the graphics card, or switch to nano on the **Model** page. |
 | It only uses the CPU and is slow | Update the NVIDIA driver to version 570 or later. |
 | The progress bar stops for a while | Usually laughter or a drawn-out sound being transcribed again; it continues on its own. |
@@ -87,13 +90,11 @@ Read speech is clean; noise, music or casual conversation can change the results
 
 ## Run from source
 
-You need git and [uv](https://docs.astral.sh/uv/).
+Run these commands from the root of this source tree. You need git and [uv](https://docs.astral.sh/uv/).
 
 **Windows** (PowerShell; install uv with `winget install astral-sh.uv`):
 
 ```powershell
-git clone https://github.com/nbswords/cohere-transcribe-gui.git
-cd cohere-transcribe-gui
 .\setup_env.ps1
 .\run_gui.ps1
 ```
@@ -101,8 +102,6 @@ cd cohere-transcribe-gui
 **Linux** (install uv with `curl -LsSf https://astral.sh/uv/install.sh | sh`):
 
 ```bash
-git clone https://github.com/nbswords/cohere-transcribe-gui.git
-cd cohere-transcribe-gui
 ./setup_env.sh
 ./run_gui.sh
 ```
@@ -116,7 +115,7 @@ If the window does not open on Linux and the error mentions "xcb", run `sudo apt
 - Tests: `.venv\Scripts\python -m unittest discover tests` (Linux: `.venv/bin/python`). None needs the model or a GPU.
 - Build the Windows release: `.\packaging\build_exe.ps1 -Version 1.0.0`; it writes to `dist\`.
 - Settings live in `%LOCALAPPDATA%\CohereTranscribeGUI` on Windows and `~/.config/CohereTranscribeGUI` on Linux.
-- Models go in the standard Hugging Face cache; the Settings page can change the folder.
+- An empty **Model cache folder** uses the default Hugging Face cache.
 - `transformers` is pinned to a tested development commit, because Cohere Transcribe 2.0 is not in a release yet.
 
 | Folder | What is in it |
@@ -132,5 +131,5 @@ If the window does not open on Linux and the error mentions "xcb", run `sudo apt
 ## License and credits
 
 - This app grew out of [faster-whisper-GUI](https://github.com/CheshireCC/faster-whisper-GUI) by CheshireCC and keeps its license, **AGPL-3.0** (see [LICENSE](LICENSE)).
-- [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) is made by Cohere Labs (Apache-2.0). It is downloaded from Hugging Face and is not part of this project.
+- [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) is made by Cohere Labs (Apache-2.0). Model files must be supplied separately.
 - Built with [PySide6](https://doc.qt.io/qtforpython-6/), [QFluentWidgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets), [Silero VAD](https://github.com/snakers4/silero-vad) and [OpenCC](https://github.com/yichen0831/opencc-python).

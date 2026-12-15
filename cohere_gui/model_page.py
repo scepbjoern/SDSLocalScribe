@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout
 from qfluentwidgets import BodyLabel, ComboBox, PrimaryPushButton, PushButton
 
-from cohere_asr.model_ids import COHERE_MODEL_NAMES, is_cohere_model
+from cohere_asr.model_ids import COHERE_MODEL_NAMES, is_cohere_folder
 from cohere_asr.transcriber import TORCH_DTYPES, LoadOptions
 
 from .i18n import tr
@@ -41,7 +41,7 @@ class ModelPage(Page):
             self.model_choice.addItem(tr(label_key), userData=choice)
         self.model_choice.setMinimumWidth(340)
         self.model_choice.currentIndexChanged.connect(self._show_local_folder_row)
-        rows.addWidget(option_row(tr("model.choice"), self.model_choice, tr("model.download_hint")))
+        rows.addWidget(option_row(tr("model.choice"), self.model_choice, tr("model.local_hint")))
 
         self.local_folder = FolderPicker(tr("model.local_path.placeholder"))
         self.local_folder_row = option_row(tr("model.local_path"), self.local_folder)
@@ -90,8 +90,8 @@ class ModelPage(Page):
 
     def selection_problem(self) -> str:
         """Why the current choice cannot be loaded, or "" when it can."""
-        if self.model_choice.currentData() == LOCAL_FOLDER_CHOICE and not is_cohere_model(self.selected_model()):
-            return tr("model.not_cohere")
+        if self.model_choice.currentData() == LOCAL_FOLDER_CHOICE and not is_cohere_folder(self.local_folder.folder()):
+            return tr("model.unavailable")
         return ""
 
     def show_status(self, text: str) -> None:
@@ -124,6 +124,6 @@ class ModelPage(Page):
         select_by_data(self.precision, settings.precision)
 
     def store_settings(self, settings: AppSettings) -> None:
-        settings.model = self.selected_model() or COHERE_MODEL_NAMES[0]
+        settings.model = self.selected_model()
         settings.device = self.device.currentData()
         settings.precision = self.precision.currentData()

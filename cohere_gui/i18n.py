@@ -67,10 +67,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
     },
     "model.load": {"zh_TW": "載入模型", "zh_CN": "加载模型", "en": "Load model"},
     "model.unload": {"zh_TW": "卸載模型", "zh_CN": "卸载模型", "en": "Unload model"},
-    "model.download_hint": {
-        "zh_TW": "第一次載入會從 Hugging Face 下載模型（2B 約 4.3 GB，nano 約 1 GB）。",
-        "zh_CN": "第一次加载会从 Hugging Face 下载模型（2B 约 4.3 GB，nano 约 1 GB）。",
-        "en": "The first load downloads the model from Hugging Face (about 4.3 GB for 2B, 1 GB for nano).",
+    "model.local_hint": {
+        "zh_TW": "選擇本機資料夾。2B 和 nano 選項只會讀取本機快取。",
+        "zh_CN": "选择本机文件夹。2B 和 nano 选项只会读取本机缓存。",
+        "en": "Choose a local folder. The 2B and nano options only use the local cache.",
     },
     "model.status.none": {"zh_TW": "尚未載入模型", "zh_CN": "尚未加载模型", "en": "No model loaded"},
     "model.status.loading": {"zh_TW": "正在載入模型…", "zh_CN": "正在加载模型…", "en": "Loading model…"},
@@ -81,10 +81,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
     },
     "model.loaded": {"zh_TW": "模型已載入", "zh_CN": "模型已加载", "en": "Model loaded"},
     "model.load_failed": {"zh_TW": "模型載入失敗", "zh_CN": "模型加载失败", "en": "Could not load the model"},
-    "model.not_cohere": {
-        "zh_TW": "這個資料夾不是 Cohere Transcribe 模型。",
-        "zh_CN": "这个文件夹不是 Cohere Transcribe 模型。",
-        "en": "This folder is not a Cohere Transcribe model.",
+    "model.unavailable": {
+        "zh_TW": "本機模型缺失或不完整。請在「模型 → 本機資料夾…」選擇完整的 Cohere Transcribe 2.0 模型資料夾。",
+        "zh_CN": "本机模型缺失或不完整。请在“模型 → 本机文件夹…”选择完整的 Cohere Transcribe 2.0 模型文件夹。",
+        "en": "Local model missing or incomplete.\nGo to Model → Local folder… and select a complete Cohere Transcribe 2.0 folder.",
     },
 
     # transcribe page
@@ -239,7 +239,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "settings.theme.auto": {"zh_TW": "跟隨系統", "zh_CN": "跟随系统", "en": "Same as the system"},
     "settings.theme.light": {"zh_TW": "淺色", "zh_CN": "浅色", "en": "Light"},
     "settings.theme.dark": {"zh_TW": "深色", "zh_CN": "深色", "en": "Dark"},
-    "settings.cache_dir": {"zh_TW": "模型下載資料夾", "zh_CN": "模型下载文件夹", "en": "Model download folder"},
+    "settings.cache_dir": {"zh_TW": "模型快取資料夾", "zh_CN": "模型缓存文件夹", "en": "Model cache folder"},
     "settings.cache_dir.placeholder": {
         "zh_TW": "留空：Hugging Face 預設快取（~/.cache/huggingface/hub）",
         "zh_CN": "留空：Hugging Face 默认缓存（~/.cache/huggingface/hub）",
