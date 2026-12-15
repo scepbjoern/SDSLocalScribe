@@ -110,6 +110,9 @@ class AudioPlayer(QWidget):
             if output is None or output.device() not in QMediaDevices.audioOutputs():
                 self._fail("player.output")
 
+    def is_playing(self):
+        return self._playing and self._loaded
+
     def _set_playing(self, playing):
         self._playing = playing
         self.toggle.setText(tr("player.pause" if playing else "player.play"))

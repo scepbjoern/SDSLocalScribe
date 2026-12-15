@@ -5,7 +5,7 @@ import os
 from collections import Counter
 from typing import Dict, List
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QHBoxLayout, QHeaderView,
                                QTableWidgetItem, QWidget)
@@ -33,28 +33,27 @@ class ReviewTable(TableWidget):
     def mousePressEvent(self, event):
         index = self.indexAt(event.position().toPoint())
         if event.button() == Qt.MouseButton.LeftButton and index.column() == PLAY_COLUMN:
-            self.play_row.emit(index.row())
+            row = index.row()
+            if self.is_editing():
+                self.commit_current_edit()
+            self.play_row.emit(row)
             return
         super().mousePressEvent(event)
 
-    def highlight(self, row):
+    def highlight(self, row, *, follow=True):
         if row == self.active_row:
             return
         self.active_row = row
         self.viewport().update()
-        self._follow_active_row()
+        if follow:
+            self.follow_active_row()
 
     def is_editing(self):
         return self.state() == QAbstractItemView.State.EditingState
 
-    def _follow_active_row(self):
+    def follow_active_row(self):
         if self.active_row >= 0 and not self.is_editing():
             self.scrollToItem(self.item(self.active_row, TEXT_COLUMN))
-
-    def closeEditor(self, editor, hint):
-        super().closeEditor(editor, hint)
-        # Playback may have crossed several rows without another position change to come.
-        self._follow_active_row()
 
     def commit_current_edit(self):
         editor = self.indexWidget(self.currentIndex())
@@ -109,6 +108,9 @@ class ResultsPage(Page):
         self.table.setMinimumHeight(250)
         self.table.play_row.connect(self._play_row)
         self.table.itemChanged.connect(self._on_cell_edited)
+        # Losing focus closes the editor before mousePressEvent identifies the clicked row.
+        # Let that press choose its target before following the current playback position.
+        self.table.itemDelegate().closeEditor.connect(self._resume_follow, Qt.ConnectionType.QueuedConnection)
         rows.addWidget(self.table)
         hint = CaptionLabel(tr("results.edit_hint"))
         hint.setWordWrap(True)
@@ -227,14 +229,19 @@ class ResultsPage(Page):
     def _play_row(self, row):
         self.player.play_at(round(self._shown_lines()[row].start * 1000))
 
-    def _highlight_position(self, ms):
+    @Slot()
+    def _resume_follow(self):
+        if self.player.is_playing():
+            self.table.follow_active_row()
+
+    def _highlight_position(self, ms, *, follow=True):
         transcript = self.player.transcript
         if ms < 0 or transcript is None:
             self.table.highlight(-1)
         else:
             row = next((i for i, line in enumerate(transcript.lines)
                         if round(line.start * 1000) <= ms < round(line.end * 1000)), -1)
-            self.table.highlight(row)
+            self.table.highlight(row, follow=follow)
 
     def hideEvent(self, event):
         self.player.stop()
@@ -254,7 +261,7 @@ class ResultsPage(Page):
         self.table.blockSignals(True)
         item.setText(format_time(getattr(line, attribute)))  # normalised, or the old value back
         self.table.blockSignals(False)
-        self._highlight_position(self.player.slider.value())
+        self._highlight_position(self.player.slider.value(), follow=False)
 
     # --- settings ---------------------------------------------------------------------------------
 

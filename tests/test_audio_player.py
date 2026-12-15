@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import unittest
+import wave
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -14,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import av
 import numpy as np
-from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtCore import QBuffer, QIODevice, QSignalBlocker, Qt
 from PySide6.QtMultimedia import QAudioDecoder, QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
@@ -287,14 +288,63 @@ class ReviewAudioTest(unittest.TestCase):
         self.assertEqual(self.controls.message.text(), tr("player.unavailable"))
         self.create.assert_not_called()
 
-    def begin_edit(self, text):
-        self.click(0, 2)
-        pos = self.table.visualItemRect(self.table.item(0, 2)).center()
+    def begin_edit(self, text, row=0, column=2):
+        self.click(row, column)
+        pos = self.table.visualItemRect(self.table.item(row, column)).center()
         QTest.mouseDClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
-        editor = self.table.findChild(QLineEdit)
-        self.assertIsNotNone(editor)
+        editor = self.table.indexWidget(self.table.currentIndex())
+        self.assertIsInstance(editor, QLineEdit)
         editor.setText(text)
         return editor
+
+    def long_result(self):
+        path = str(Path(self.path).with_suffix(".wav"))
+        with wave.open(path, "wb") as output:
+            output.setparams((1, 2, SAMPLING_RATE, 0, "NONE", ""))
+            output.writeframes(bytes(120 * SAMPLING_RATE * 2))
+        lines = [SubtitleLine(i, i + 1, "Test") for i in range(120)]
+        return Transcript(path, "en", 120, lines, audio_digest=sha256(load_audio(path)).digest())
+
+    def start_review(self, result, state):
+        self.page.add_transcript(result)
+        APP.processEvents()
+        if state == "initial":
+            self.assertIsNone(self.controls._player)
+        else:
+            self.controls.toggle.click()
+            self.assertTrue(until(lambda: self.controls._loaded))
+            if state == "paused":
+                self.controls.toggle.click()
+                self.assertEqual(self.controls._player.playbackState(), QMediaPlayer.PlaybackState.PausedState)
+            else:
+                self.assertEqual(self.controls._player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+        self.table.scrollToItem(self.table.item(91, 2), self.table.ScrollHint.PositionAtCenter)
+        APP.processEvents()
+        self.assertGreater(self.table.verticalScrollBar().value(), 70)
+
+    def test_play_click_from_editor_uses_original_row_and_edited_start(self):
+        source = self.long_result()
+        for state in ("initial", "paused", "playing"):
+            for column, value in ((2, "Grüezi 音軌"), (0, "0:01:31.375")):
+                for target in (91, 92):
+                    with self.subTest(state=state, column=column, target=target):
+                        result = replace(source, lines=[replace(line) for line in source.lines])
+                        self.start_review(result, state)
+                        editor = self.begin_edit(value, 91, column)
+                        self.assertTrue(editor.hasFocus())
+                        pos = self.table.visualItemRect(self.table.item(target, PLAY_COLUMN)).center()
+                        self.assertTrue(self.table.viewport().rect().contains(pos))
+                        expected = 91375 if target == 91 and column == 0 else target * 1000
+                        with patch.object(self.controls, "play_at", wraps=self.controls.play_at) as play:
+                            QTest.mouseClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+                            play.assert_called_once_with(expected)
+                        self.assertFalse(self.table.is_editing())
+                        self.assertEqual(self.table.item(91, column).text(), value)
+                        self.assertTrue(until(lambda: self.controls._loaded))
+                        player = self.controls._player
+                        self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+                        self.assertTrue(until(lambda: expected <= player.position() < expected + 500))
+                        self.assertEqual(self.table.currentRow(), 91)
 
     def test_another_result_does_not_interrupt_an_active_edit(self):
         result = self.controls.transcript
@@ -326,21 +376,39 @@ class ReviewAudioTest(unittest.TestCase):
         self.assertIs(self.controls.transcript, replacement)
         self.assertFalse(self.table.is_editing())
 
+    def test_finishing_an_edit_does_not_scroll_to_an_idle_position(self):
+        source = self.long_result()
+        for state in ("initial", "paused"):
+            for column, value in ((0, "0:01:31.375"), (2, "Edited")):
+                with self.subTest(state=state, column=column):
+                    result = replace(source, lines=[replace(line) for line in source.lines])
+                    self.start_review(result, state)
+                    editor = self.begin_edit(value, 91, column)
+                    before = self.table.verticalScrollBar().value()
+                    QTest.keyClick(editor, Qt.Key.Key_Return)
+                    self.assertTrue(until(lambda: not self.table.is_editing()))
+                    APP.processEvents()
+                    self.assertEqual(self.table.verticalScrollBar().value(), before)
+                    self.assertEqual(self.table.item(91, column).text(), value)
+                    self.assertFalse(self.controls.is_playing())
+
     def test_follow_resumes_when_the_editor_closes_without_another_tick(self):
-        lines = [SubtitleLine(i, i + 1, "Test") for i in range(60)]
-        self.page.add_transcript(Transcript("long.wav", "en", 60, lines))
-        APP.processEvents()
+        result = self.long_result()
+        self.page.add_transcript(result)
+        self.controls.toggle.click()
+        self.assertTrue(until(self.controls.is_playing))
         editor = self.begin_edit("Änderung")
         self.controls.seek(58000)
         self.assertEqual(self.table.active_row, 58)
         self.assertEqual(self.table.verticalScrollBar().value(), 0)
-        QTest.keyClick(editor, Qt.Key.Key_Return)
-        APP.processEvents()
+        with QSignalBlocker(self.controls._player):
+            QTest.keyClick(editor, Qt.Key.Key_Return)
+            self.assertTrue(until(lambda: self.table.verticalScrollBar().value() > 0))
         rect = self.table.visualItemRect(self.table.item(58, 2))
         self.assertTrue(self.table.viewport().rect().contains(rect.center()))
         self.assertEqual(self.table.currentRow(), 0)
         self.assertTrue(self.table.item(0, 2).isSelected())
-        self.assertEqual(lines[0].text, "Änderung")
+        self.assertEqual(result.lines[0].text, "Änderung")
 
     def test_close_stops_a_playing_result(self):
         self.controls.toggle.click()
