@@ -7,25 +7,25 @@ personal paths and anyone can run it from anywhere.
 
 import json
 import os
+import unicodedata
 from dataclasses import asdict, dataclass, field, fields
-from typing import List
+from typing import Dict, List
 
 from PySide6.QtCore import QStandardPaths
 
-from cohere_asr.request import TranscriptionRequest
-from cohere_asr.transcriber import DEFAULT_PRECISION
+from cohere_asr.chinese_script import ChineseScript
+from cohere_asr.languages import LANGUAGE_NAMES
+from cohere_asr.request import TRANSCRIPT_MODES, TranscriptionRequest
+from cohere_asr.transcriber import DEFAULT_PRECISION, TORCH_DTYPES
 from cohere_asr.voice_detection import VoiceDetection
+from cohere_asr.word_grouping import LineStyle
 
 APP_FOLDER_NAME = "CohereTranscribeGUI"
 SETTINGS_FILE_NAME = "settings.json"
 
 
 @dataclass
-class AppSettings:
-    ui_language: str = "auto"  # "auto" or one of i18n.UI_LANGUAGES
-    theme: str = "auto"  # "auto", "light" or "dark"
-    cache_dir: str = ""  # empty: the default Hugging Face cache
-
+class LanguageProfile:
     model: str = ""  # a local folder or a built-in model ID for cache lookup
     device: str = "cuda"
     precision: str = DEFAULT_PRECISION
@@ -37,15 +37,69 @@ class AppSettings:
     chinese_script: str = TranscriptionRequest().chinese_script.value
     line_style: str = TranscriptionRequest().line_style.value
 
+
+@dataclass
+class AppSettings(LanguageProfile):
+    ui_language: str = "auto"  # "auto" or one of i18n.UI_LANGUAGES
+    theme: str = "auto"  # "auto", "light" or "dark"
+    cache_dir: str = ""  # empty: the default Hugging Face cache
+
     export_formats: List[str] = field(default_factory=lambda: ["srt"])
     output_dir: str = ""  # empty: next to each source file
     encoding: str = "utf-8"
     word_timing: bool = False
+    profiles: Dict[str, LanguageProfile] = field(default_factory=dict)
+    active_profile: str = ""
 
 
 def settings_path() -> str:
     config_root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericConfigLocation)
     return os.path.join(config_root, APP_FOLDER_NAME, SETTINGS_FILE_NAME)
+
+
+def profile_key(name: str) -> str:
+    """Compare names without changing their spelling in the UI or on disk."""
+    name = name.strip()
+    if any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in name):
+        return ""
+    return unicodedata.normalize("NFC", name.casefold())
+
+
+def _valid_profile_value(key: str, value) -> bool:
+    if key == "use_voice_detection":
+        return isinstance(value, bool)
+    if key == "voice_threshold":
+        return isinstance(value, (float, int)) and 0.1 <= value <= 0.9 and round(value, 2) == value
+    if not isinstance(value, str):
+        return False
+    if key == "model":
+        return value == value.strip() and not any(unicodedata.category(c) in ("Cc", "Cs") for c in value)
+    return value in {
+        "device": ("cuda", "cpu"),
+        "precision": TORCH_DTYPES,
+        "language": ("", *LANGUAGE_NAMES),
+        "transcript_mode": TRANSCRIPT_MODES,
+        "chinese_script": [script.value for script in ChineseScript],
+        "line_style": [style.value for style in LineStyle],
+    }[key]
+
+
+def _load_profiles(saved) -> Dict[str, LanguageProfile]:
+    """Skip damaged entries individually. Never mix a partial profile with current options."""
+    profiles = {}
+    if not isinstance(saved, dict):
+        return profiles
+    seen = set()
+    for name, data in saved.items():
+        name = name.strip()
+        key = profile_key(name)
+        if not key or key in seen or not isinstance(data, dict):
+            continue
+        values = {item.name: data.get(item.name) for item in fields(LanguageProfile)}
+        if all(_valid_profile_value(k, v) for k, v in values.items()):
+            profiles[name] = LanguageProfile(**values)
+            seen.add(key)
+    return profiles
 
 
 def load_settings(path: str) -> AppSettings:
@@ -57,9 +111,15 @@ def load_settings(path: str) -> AppSettings:
         return AppSettings()
     if not isinstance(saved, dict):
         return AppSettings()
-    for key in ("model", "cache_dir"):
-        if not isinstance(saved.get(key, ""), str):
-            del saved[key]
+    saved["profiles"] = _load_profiles(saved.get("profiles"))
+    active = saved.get("active_profile")
+    if not isinstance(active, str) or active not in saved["profiles"]:
+        saved.pop("active_profile", None)
+    if not isinstance(saved.get("cache_dir"), str):
+        saved.pop("cache_dir", None)
+    for item in fields(LanguageProfile):
+        if item.name in saved and not _valid_profile_value(item.name, saved[item.name]):
+            del saved[item.name]
     known = {item.name for item in fields(AppSettings)}
     return AppSettings(**{key: value for key, value in saved.items() if key in known})
 

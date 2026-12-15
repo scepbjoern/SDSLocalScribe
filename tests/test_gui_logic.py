@@ -6,13 +6,14 @@ import os
 import re
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 
 from cohere_asr.progress import Stage
 from cohere_gui.i18n import STRINGS, UI_LANGUAGES, set_language
 from cohere_gui.progress_estimate import (STAGE_SHARES_WITH_VOICE_DETECTION, STAGE_SHARES_WITHOUT_VOICE_DETECTION,
                                           BatchProgress)
-from cohere_gui.settings import AppSettings, load_settings, save_settings
+from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings
 from cohere_gui.time_text import format_duration, format_time, parse_time
 
 GUI_SOURCE = Path(__file__).resolve().parent.parent / "cohere_gui"
@@ -58,6 +59,29 @@ class TranslationTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
+    def test_legacy_settings_and_invalid_profile_containers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            for extra in ({}, {"profiles": [], "active_profile": ["missing"]},
+                          {"profiles": None, "active_profile": "missing"}):
+                path.write_text(json.dumps(dict(language="de", theme="dark", **extra)), encoding="utf-8")
+                self.assertEqual(load_settings(str(path)), AppSettings(language="de", theme="dark"))
+
+    def test_damaged_or_duplicate_profiles_do_not_change_valid_entries_or_current_values(self):
+        profile = LanguageProfile(model="missing", language="de")
+        values = asdict(profile)
+        entries = {"  ": values, "Zürich": dict(values, theme="dark"), "ZU\u0308RICH": dict(values, language="fr"),
+                   "partial": {"language": "en"}, "invalid": 1, "nested": [values]}
+        for key, bad in (("model", 123), ("language", {}), ("device", "n/a"), ("precision", []),
+                         ("transcript_mode", None), ("use_voice_detection", "yes"), ("voice_threshold", 10),
+                         ("chinese_script", 3), ("line_style", "invalid")):
+            entries[key] = dict(values, **{key: bad})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            path.write_text(json.dumps(dict(language="fr", profiles=entries, active_profile="partial")),
+                            encoding="utf-8")
+            self.assertEqual(load_settings(str(path)), AppSettings(language="fr", profiles={"Zürich": profile}))
+
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "nested", "settings.json")

@@ -89,6 +89,35 @@ STRINGS: Dict[str, Dict[str, str]] = {
 
     # transcribe page
     "transcribe.title": {"zh_TW": "轉錄", "zh_CN": "转录", "en": "Transcribe"},
+    "profile.label": {"zh_TW": "設定檔", "zh_CN": "配置方案", "en": "Profile"},
+    "profile.manual": {"zh_TW": "手動設定", "zh_CN": "手动设置", "en": "Manual settings"},
+    "profile.choose_model": {
+        "zh_TW": "請在「模型」選擇資料夾",
+        "zh_CN": "请在“模型”中选择文件夹",
+        "en": "Choose a folder on the Model page",
+    },
+    "profile.modified": {"zh_TW": "已修改", "zh_CN": "已修改", "en": "Modified"},
+    "profile.save_as": {"zh_TW": "另存為…", "zh_CN": "另存为…", "en": "Save as…"},
+    "profile.update": {"zh_TW": "更新", "zh_CN": "更新", "en": "Update"},
+    "profile.reset": {"zh_TW": "還原", "zh_CN": "还原", "en": "Revert"},
+    "profile.rename": {"zh_TW": "重新命名…", "zh_CN": "重命名…", "en": "Rename…"},
+    "profile.delete": {"zh_TW": "刪除", "zh_CN": "删除", "en": "Delete"},
+    "profile.name": {"zh_TW": "設定檔名稱", "zh_CN": "方案名称", "en": "Profile name"},
+    "profile.duplicate": {
+        "zh_TW": "此名稱已有人使用，請選擇其他名稱。",
+        "zh_CN": "该名称已被使用，请选择其他名称。",
+        "en": "This name is already in use. Choose another name.",
+    },
+    "profile.confirm_update": {
+        "zh_TW": "要以目前的設定覆寫此設定檔嗎？",
+        "zh_CN": "要用当前设置覆盖此方案吗？",
+        "en": "Replace this profile with the current settings?",
+    },
+    "profile.confirm_delete": {
+        "zh_TW": "要刪除此設定檔嗎？目前的設定會保留。",
+        "zh_CN": "要删除此方案吗？将保留当前设置。",
+        "en": "Delete this profile and keep the current settings?",
+    },
     "transcribe.files": {
         "zh_TW": "音訊／影片檔案（可直接拖曳進來）",
         "zh_CN": "音频／视频文件（可直接拖放进来）",

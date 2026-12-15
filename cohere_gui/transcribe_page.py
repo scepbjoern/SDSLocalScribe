@@ -5,7 +5,7 @@ import os
 from typing import List
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout
+from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QSizePolicy
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, DoubleSpinBox, ListWidget, PlainTextEdit, PrimaryPushButton,
                             ProgressBar, PushButton, SwitchButton)
 
@@ -17,7 +17,7 @@ from cohere_asr.request import TRANSCRIPT_MODES, TranscriptionRequest
 from cohere_asr.word_grouping import LineStyle
 
 from .i18n import tr
-from .settings import AppSettings
+from .settings import LanguageProfile
 from .time_text import format_duration
 from .widgets import Page, option_row, select_by_data
 
@@ -59,6 +59,8 @@ class TranscribePage(Page):
         self.file_list = ListWidget()
         self.file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.file_list.setMinimumHeight(150)
+        # Use the minimum on short screens so Start still fits below the profile bar.
+        self.file_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         rows.addWidget(self.file_list)
 
         buttons = QHBoxLayout()
@@ -202,7 +204,7 @@ class TranscribePage(Page):
 
     # --- settings ---------------------------------------------------------------------------------
 
-    def apply_settings(self, settings: AppSettings) -> None:
+    def apply_settings(self, settings: LanguageProfile) -> None:
         select_by_data(self.language, settings.language)
         select_by_data(self.mode, settings.transcript_mode)
         self.use_voice_detection.setChecked(settings.use_voice_detection)
@@ -211,7 +213,7 @@ class TranscribePage(Page):
         select_by_data(self.chinese_script, settings.chinese_script)
         select_by_data(self.line_style, settings.line_style)
 
-    def store_settings(self, settings: AppSettings) -> None:
+    def store_settings(self, settings: LanguageProfile) -> None:
         settings.language = self.language.currentData()
         settings.transcript_mode = self.mode.currentData()
         settings.use_voice_detection = self.use_voice_detection.isChecked()

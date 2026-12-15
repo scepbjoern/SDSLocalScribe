@@ -20,6 +20,7 @@ from .app_icon import app_icon
 from .i18n import tr
 from .model_page import ModelPage
 from .model_session import ModelSession
+from .profile_bar import ProfileBar
 from .results_page import ResultsPage
 from .settings import AppSettings, save_settings
 from .settings_page import SettingsPage
@@ -57,6 +58,8 @@ class MainWindow(FluentWindow):
         self._connect_signals()
         for page in self.pages:
             page.apply_settings(settings)
+        self.profile_bar = ProfileBar(self.model_page, self.transcribe_page, settings)
+        self.transcribe_page.column.insertWidget(1, self.profile_bar)
 
         self.setWindowTitle(tr("app.title"))
         # The Fluent title bar shows only an icon set on the window, not the application's.
@@ -83,6 +86,14 @@ class MainWindow(FluentWindow):
 
     # --- model ------------------------------------------------------------------------------------
 
+    def _lock_controls(self) -> None:
+        self.profile_bar.setEnabled(False)
+        self.model_page.lock_controls()
+
+    def _unlock_controls(self) -> None:
+        self.model_page.unlock_controls()
+        self.profile_bar.setEnabled(True)
+
     def load_model(self) -> bool:
         """Start loading the chosen model, unless a load is already running; False if the choice is invalid."""
         if self.model.is_loading():
@@ -91,7 +102,7 @@ class MainWindow(FluentWindow):
         if problem:
             self._notify_error(problem)
             return False
-        self.model_page.lock_controls()
+        self._lock_controls()
         self.model_page.show_status(tr("model.status.loading"))
         self.model.load(self._chosen_load_options())
         return True
@@ -105,7 +116,7 @@ class MainWindow(FluentWindow):
             self.model_page.show_status(tr("model.status.none"))
 
     def _on_model_loaded(self, transcriber: CohereTranscriber) -> None:
-        self.model_page.unlock_controls()
+        self._unlock_controls()
         self.model_page.show_status(tr("model.status.loaded", model=os.path.basename(self.model_page.selected_model()),
                                        device=transcriber.device.type.upper(),
                                        precision=str(transcriber.dtype).replace("torch.", "")))
@@ -116,7 +127,7 @@ class MainWindow(FluentWindow):
 
     def _on_model_failed(self, error: str) -> None:
         log.error("model load failed: %s", error)
-        self.model_page.unlock_controls()
+        self._unlock_controls()
         self.model_page.show_status(tr("model.status.none"))
         if self.pending_batch is not None:
             self.pending_batch = None
@@ -163,7 +174,7 @@ class MainWindow(FluentWindow):
         paths = batch.paths
         self.finished_count = self.failed_count = 0
         self.batch_started = time.monotonic()
-        self.model_page.lock_controls()
+        self._lock_controls()
         worker = TranscribeWorker(self.model.transcriber, paths, batch.request, self)
         worker.file_started.connect(lambda index, path: self.transcribe_page.show_current_file(
             tr("transcribe.file_progress", index=index + 1, total=len(paths), name=os.path.basename(path))))
@@ -205,7 +216,7 @@ class MainWindow(FluentWindow):
 
     def _end_batch(self) -> None:
         self.transcribe_worker = None
-        self.model_page.unlock_controls()
+        self._unlock_controls()
         self.transcribe_page.stop_running()
 
     def _show_batch_cancelled(self) -> None:

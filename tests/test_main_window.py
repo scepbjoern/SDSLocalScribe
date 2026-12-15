@@ -24,7 +24,8 @@ from cohere_asr.transcript import SubtitleLine, Transcript  # noqa: E402
 from cohere_gui.i18n import set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
-from cohere_gui.settings import AppSettings, load_settings, save_settings  # noqa: E402
+from cohere_gui.profile_bar import ProfileNameDialog  # noqa: E402
+from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings  # noqa: E402
 from cohere_gui.widgets import select_by_data  # noqa: E402
 from cohere_gui.workers import TranscribeWorker  # noqa: E402
 
@@ -280,6 +281,146 @@ class LifecycleTest(WindowTestCase):
         select_by_data(self.window.model_page.model_choice, "CohereLabs/cohere-transcribe-2.0-nano")
         self.press_start()
         self.assertTrue(wait_until(lambda: FakeLoadWorker.started_loads == 2))
+
+
+class ProfilesTest(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bar = self.window.profile_bar
+        self.full = LanguageProfile(model=COHERE_MODEL_NAMES[0], language="de")
+        self.nano = LanguageProfile(model=COHERE_MODEL_NAMES[1], language="en", device="cpu", precision="float32",
+                                    transcript_mode="clean", use_voice_detection=True, voice_threshold=0.25,
+                                    chinese_script="traditional", line_style="song")
+        self.save_as("Zürich", self.full)
+        self.save_as("東京", self.nano)
+
+    def save_as(self, name, profile):
+        self.window.model_page.apply_settings(profile)
+        self.window.transcribe_page.apply_settings(profile)
+        with mock.patch.object(self.bar, "_ask_name", return_value=name):
+            self.bar.save_button.click()
+
+    def test_name_dialog_rejects_blanks_and_equivalent_names(self):
+        dialog = ProfileNameDialog(self.window, self.bar.profiles, "東京")
+        for name in ("  ", " ZÜRICH ", "zu\u0308rich", "a\nb"):
+            dialog.name.setText(name)
+            self.assertFalse(dialog.yesButton.isEnabled())
+        for name in ("東京", "🌍 Français"):
+            dialog.name.setText(name)
+            self.assertTrue(dialog.yesButton.isEnabled())
+
+    def test_long_names_keep_their_identity_even_if_the_button_elides_them(self):
+        name = "A & B " * 60 + "東京"
+        self.save_as(name, self.nano)
+        self.bar.choice.setCurrentIndex(0)
+        self.bar.choice.setCurrentIndex(2)
+        self.assertEqual(self.bar.choice.currentData(), name)
+        self.assertEqual(self.bar.choice.itemText(2), name)
+        self.assertEqual(self.bar._snapshot(), self.nano)
+
+    def test_modified_values_survive_rename_and_restart_separately_from_saved_values(self):
+        self.window.model_page.apply_settings(self.full)
+        self.window.transcribe_page.voice_threshold.setValue(0.6)
+        self.assertIn(tr("profile.modified"), self.bar.status.text())
+        with mock.patch.object(self.bar, "_ask_name", return_value="日本語"):
+            self.bar.rename_button.click()
+        edited = self.bar._snapshot()
+        path = self.window.settings_file
+        self.window.close()
+        self.window = MainWindow(load_settings(path), path)
+        bar = self.window.profile_bar
+        self.assertEqual(bar.profiles, {"Zürich": self.full, "日本語": self.nano})
+        self.assertEqual(bar.choice.currentData(), "日本語")
+        self.assertEqual(bar._snapshot(), edited)
+        bar.revert_button.click()
+        self.assertEqual(bar._snapshot(), self.nano)
+        self.assertFalse(bar.update_button.isEnabled())
+
+    def test_update_and_delete_require_confirmation_and_target_only_the_selected_profile(self):
+        self.window.transcribe_page.use_voice_detection.setChecked(False)
+        edited = self.bar._snapshot()
+        with mock.patch.object(self.bar, "_confirm", side_effect=[False, True, False, True]):
+            self.bar.update_button.click()
+            self.assertEqual(self.bar.profiles["東京"], self.nano)
+            self.bar.update_button.click()
+            self.assertEqual(self.bar.profiles["東京"], edited)
+            self.bar.delete_button.click()
+            self.assertIn("東京", self.bar.profiles)
+            self.bar.delete_button.click()
+        self.assertEqual(self.bar.profiles, {"Zürich": self.full})
+        self.assertFalse(self.bar.delete_button.isEnabled())
+        self.assertEqual(self.bar._snapshot(), edited)
+        self.bar.choice.setCurrentIndex(0)
+        self.assertEqual(self.bar._snapshot(), self.full)
+
+    def test_switch_preserves_queue_results_and_global_controls(self):
+        window = self.window
+        global_settings = AppSettings(ui_language="zh_CN", theme="light", cache_dir=self.folder.name,
+                                      output_dir=self.folder.name, export_formats=["srt", "ass"], word_timing=True)
+        window.settings_page.apply_settings(global_settings)
+        window.results_page.apply_settings(global_settings)
+        result = Transcript("done.wav", "en", 1.0, [SubtitleLine(0, 1, "test")])
+        window.results_page.add_transcript(result)
+        paths = window.transcribe_page.paths()
+        self.bar.choice.setCurrentIndex(0)
+        self.assertEqual(self.bar._snapshot(), self.full)
+        self.assertEqual(FakeLoadWorker.started_loads, 0)
+        self.assertFalse(window.transcribe_page.running)
+        self.assertEqual(window.transcribe_page.paths(), paths)
+        self.assertEqual(window.results_page.all_transcripts(), [result])
+        actual = AppSettings()
+        window.settings_page.store_settings(actual)
+        window.results_page.store_settings(actual)
+        self.assertEqual(actual, global_settings)
+
+    def test_switch_is_locked_during_load_and_batch_then_start_uses_the_new_profile(self):
+        self.window.transcribe_page.add_paths(["another.wav"])
+        self.press_start()
+        for phase in ("loading", "running"):
+            if phase == "running":
+                self.assertTrue(wait_until(lambda: self.window.transcribe_worker is not None))
+            self.assertFalse(self.bar.isEnabled())
+            self.bar.choice.setCurrentIndex(0)
+            self.assertEqual(self.bar.choice.currentData(), "東京")
+            self.assertEqual(self.bar._snapshot(), self.nano)
+        self.assertTrue(wait_until(lambda: self.bar.isEnabled()))
+        self.assertEqual(self.window.model.loaded_options.model, self.nano.model)
+        self.bar.choice.setCurrentIndex(0)
+        self.assertEqual(FakeLoadWorker.started_loads, 1)
+        self.press_start()
+        self.assertEqual(self.window.pending_batch.request.language, "de")
+        self.assertTrue(wait_until(lambda: self.bar.isEnabled()))
+        self.assertEqual(FakeLoadWorker.started_loads, 2)
+        self.assertEqual(self.window.model.loaded_options, self.window._chosen_load_options())
+        self.assertEqual(self.window.model.loaded_options.model, self.full.model)
+
+    def test_cancel_while_loading_keeps_profiles_locked(self):
+        self.window.model_page.load_button.click()
+        self.assertFalse(self.bar.isEnabled())
+        self.press_start()
+        self.press_start()
+        self.assertFalse(self.bar.isEnabled())
+        self.assertTrue(wait_until(lambda: self.bar.isEnabled()))
+        self.assertFalse(self.window.results_page.transcripts)
+
+    def test_missing_folder_can_be_corrected_and_updated_without_a_fallback(self):
+        missing = LanguageProfile(model=os.path.join(self.folder.name, "missing"))
+        self.save_as("Local", missing)
+        self.bar.choice.setCurrentIndex(0)
+        self.bar.choice.setCurrentIndex(2)
+        with mock.patch.object(self.window, "_notify_error") as notify:
+            self.press_start()
+            notify.assert_called_once_with(tr("model.unavailable"))
+        self.assertEqual(FakeLoadWorker.started_loads, 0)
+        make_model_folder(Path(self.folder.name))
+        self.window.model_page.local_folder.set_folder(self.folder.name)
+        self.assertEqual(self.bar.profiles["Local"], missing)
+        with mock.patch.object(self.bar, "_confirm", return_value=True):
+            self.bar.update_button.click()
+        self.assertEqual(self.bar.profiles["Local"].model, self.folder.name)
+        self.press_start()
+        self.assertTrue(wait_until(lambda: self.window.results_page.transcripts))
+        self.assertEqual(self.window.model.loaded_options.model, self.folder.name)
 
 
 class StartFixesTheBatchTest(WindowTestCase):

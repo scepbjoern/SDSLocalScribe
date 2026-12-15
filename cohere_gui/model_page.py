@@ -12,7 +12,7 @@ from cohere_asr.model_ids import COHERE_MODEL_NAMES, is_cohere_folder
 from cohere_asr.transcriber import TORCH_DTYPES, LoadOptions
 
 from .i18n import tr
-from .settings import AppSettings
+from .settings import LanguageProfile
 from .widgets import FolderPicker, Page, option_row, select_by_data
 
 LOCAL_FOLDER_CHOICE = "local"
@@ -120,7 +120,7 @@ class ModelPage(Page):
 
     # --- settings ---------------------------------------------------------------------------------
 
-    def apply_settings(self, settings: AppSettings) -> None:
+    def apply_settings(self, settings: LanguageProfile) -> None:
         if settings.model in COHERE_MODEL_NAMES:
             select_by_data(self.model_choice, settings.model)
         else:
@@ -129,7 +129,7 @@ class ModelPage(Page):
         select_by_data(self.device, settings.device)
         select_by_data(self.precision, settings.precision)
 
-    def store_settings(self, settings: AppSettings) -> None:
+    def store_settings(self, settings: LanguageProfile) -> None:
         settings.model = self.selected_model()
         settings.device = self.device.currentData()
         settings.precision = self.precision.currentData()

@@ -52,6 +52,10 @@ Before the first transcription, open **Model → Local folder…** and select a 
 3. **Model** lets you switch models or use the CPU.
 4. **Settings** (gear, bottom left): interface language and light or dark theme.
 
+**Local profiles (source version).** Choose the model or folder, device and precision on **Model**. On **Transcribe**, set the language, transcript style, silence detection and threshold, Chinese characters and content type. Use **Save as…** to name this combination. Select a profile before pressing **Start**. Switching profiles keeps your files, results, export options and app settings in place. Profile controls are locked during loading and transcription.
+
+**Modified** means the current values differ from the saved profile. **Revert** restores it. **Update** replaces it after confirmation. Use **Rename…** or **Delete** for the selected profile. Closing the app saves profiles and current values separately. If a folder moves, select it again on **Model** and update the profile.
+
 Tips:
 
 - **Pick the language when you know it.** Results are steadier than with automatic detection.
