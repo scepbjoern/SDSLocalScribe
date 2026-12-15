@@ -75,5 +75,9 @@ class ExportNameDialog(MessageBoxBase):
             self.preview.setPlainText(tr(f"names.{error}"))
             self.yesButton.setEnabled(template is None)
             return
-        self.preview.setPlainText("\n".join(os.path.basename(path) for _, path, _ in plan))
+        except OSError:
+            self.preview.setPlainText(tr("names.inaccessible"))
+            self.yesButton.setEnabled(template is None)
+            return
+        self.preview.setPlainText("\n".join(os.path.basename(item.path) for item in plan))
         self.yesButton.setEnabled(True)

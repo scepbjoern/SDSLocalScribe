@@ -62,6 +62,8 @@ On **Results & export**, choose a track to review or edit. Running it again refr
 
 Check the preview for the selected result. Leave out folders and extensions. Each format adds its own extension. Windows-unsafe characters in field values become underscores. If names coincide in one output folder, later results get ` (2)`, ` (3)` and so on, even when exporting just one result. Confirm existing paths before replacing them. **OK** saves the pattern for all profiles in `export-names.json` beside `settings.json`. **Restore default → OK** returns to automatic track and version suffixes.
 
+On Windows, keep the full path below 260 UTF-16 units and avoid names resembling 8.3 aliases such as `SYNTHE~1`. The preview also checks space for a temporary file in the same folder. If a target changes during confirmation, export stops. Check the files before retrying.
+
 **Local profiles (source version).** Choose the model or folder, device and precision on **Model**. On **Transcribe**, set the language, transcript style, silence detection and threshold, Chinese characters and content type. Use **Save as…** to name this combination. Select a profile before pressing **Start**. Switching profiles keeps your files, results, export options and app settings in place. Profile controls are locked during loading and transcription.
 
 **Modified** means the current values differ from the saved profile. **Revert** restores it. **Update** replaces it after confirmation. Use **Rename…** or **Delete** for the selected profile. Closing the app saves profiles and current values separately. If a folder moves, select it again on **Model** and update the profile.

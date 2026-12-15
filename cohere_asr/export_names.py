@@ -11,6 +11,7 @@ FIELDS = ("source", "profile", "track", "version", "date", "language")
 _TOKEN = re.compile(r"\{(" + "|".join(FIELDS) + r")\}")
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028-\u202e\u2066-\u2069]')
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
+_FILLERS = "\u115f\u1160\u2800\u3164\uffa0"
 
 
 class InvalidExportName(ValueError):
@@ -18,7 +19,7 @@ class InvalidExportName(ValueError):
 
 
 def _check_name(name: str) -> None:
-    if not any(unicodedata.category(c)[0] in "LNPS" for c in name):
+    if not any(c not in _FILLERS and unicodedata.category(c)[0] in "LNPS" for c in name):
         raise InvalidExportName("empty")
     if _INVALID.search(name) or name.endswith((".", " ")):
         raise InvalidExportName("invalid")
@@ -37,9 +38,9 @@ def _render(result: Transcript, template: Optional[str]) -> str:
             source += f"_track-{result.audio_track}"
         if result.version != 1:
             source += f"_v{result.version}"
-        # A source stem can itself end in a space or dot before its extension.
         if os.name == "nt":
-            _check_name(source + ".srt")
+            # A source stem can itself end in a space or dot before its extension.
+            _check_name(source.rstrip(". "))
         return source
 
     # Only replace complete, known tokens once. Braces in metadata stay literal.
@@ -71,6 +72,25 @@ def unique_base_paths(source_paths: List[str], output_dir: Optional[str]) -> Lis
     return _allocate(((path, _source_name(path)) for path in source_paths), output_dir)
 
 
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
+def _check_windows_path(folder: str, name: str) -> None:
+    # A long file created later can acquire this alias even if neither
+    # name exists yet. Reserve the generated DOS namespace up front.
+    if len(name) <= 8 and re.fullmatch(r"[^. ]*~[0-9]+", name):
+        raise InvalidExportName("alias")
+    # Include the separator, the four-unit extension and room for mkstemp's
+    # eight-character sibling. Creating a new folder has a lower limit.
+    directory = os.path.abspath(folder)
+    prefix = os.path.join(directory, "")
+    if _utf16_units(prefix) + max(_utf16_units(name) + 4, 8) >= 260:
+        raise InvalidExportName("path_length")
+    if _utf16_units(directory) >= 248 and not os.path.isdir(directory):
+        raise InvalidExportName("path_length")
+
+
 def _allocate(candidates: Iterable[Tuple[str, str]], output_dir: Optional[str]) -> List[str]:
     taken = set()
     bases = []
@@ -83,9 +103,11 @@ def _allocate(candidates: Iterable[Tuple[str, str]], output_dir: Optional[str]) 
         name, number = stem, 2
         while (directory, os.path.normcase(name)) in taken:
             name, number = f"{stem} ({number})", number + 1
-        # All supported format extensions occupy four UTF-16 units including the dot.
-        if len(name.encode("utf-16-le", errors="surrogatepass")) > 2 * (255 - 4):
+        # Each supported extension takes four UTF-16 units including the dot.
+        if _utf16_units(name) > 255 - 4:
             raise InvalidExportName("length")
+        if os.name == "nt":
+            _check_windows_path(folder, name)
         taken.add((directory, os.path.normcase(name)))
         bases.append(os.path.join(folder, name))
     return bases

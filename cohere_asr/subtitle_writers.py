@@ -3,12 +3,13 @@
 
 import os
 import re
+import stat
 import tempfile
 from dataclasses import dataclass, field, replace
 from html import escape
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-from .export_names import export_base_paths, unique_base_paths
+from .export_names import InvalidExportName, export_base_paths, unique_base_paths
 from .timecode import split_time
 from .transcript import SubtitleLine, Transcript
 
@@ -22,7 +23,43 @@ class ExportOptions:
     name_template: Optional[str] = None
 
 
-ExportPlan = List[Tuple[Transcript, str, str]]
+@dataclass(frozen=True)
+class TargetState:
+    directory: str
+    identity: Optional[Tuple[int, int]] = None
+    revision: Optional[Tuple[int, int, int]] = None
+
+
+@dataclass(frozen=True)
+class PlannedFile:
+    transcript: Transcript
+    path: str
+    subtitle_format: str
+    # File identity and revision at the time of the overwrite prompt.
+    expected: TargetState
+
+
+ExportPlan = List[PlannedFile]
+
+
+def _target_state(path: str) -> TargetState:
+    directory = os.path.normcase(os.path.realpath(os.path.dirname(path)))
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return TargetState(directory)
+    if not stat.S_ISREG(info.st_mode):
+        raise InvalidExportName("not_file")
+    if os.name == "nt":
+        actual = os.path.basename(os.path.realpath(path))
+        if os.path.normcase(actual) != os.path.normcase(os.path.basename(path)):
+            raise InvalidExportName("alias")
+    return TargetState(directory, (info.st_dev, info.st_ino), (info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+
+
+def _check_unchanged(item: PlannedFile) -> None:
+    if _target_state(item.path) != item.expected:
+        raise InvalidExportName("changed")
 
 
 def write_subtitles(transcripts: List[Transcript], options: ExportOptions,
@@ -34,11 +71,14 @@ def write_subtitles(transcripts: List[Transcript], options: ExportOptions,
 
 def write_planned(plan: ExportPlan, options: ExportOptions) -> List[str]:
     """Use the exact paths presented for overwrite confirmation."""
+    for item in plan:
+        _check_unchanged(item)
     written = []
-    for transcript, path, subtitle_format in plan:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        _replace_file(path, options.renderers[subtitle_format](_without_empty_lines(transcript)), options.encoding)
-        written.append(path)
+    for item in plan:
+        os.makedirs(os.path.dirname(item.path), exist_ok=True)
+        text = options.renderers[item.subtitle_format](_without_empty_lines(item.transcript))
+        _write_file(item, text, options.encoding)
+        written.append(item.path)
     return written
 
 
@@ -49,15 +89,24 @@ def existing_targets(transcripts: List[Transcript], options: ExportOptions,
 
 
 def replacements(plan: ExportPlan) -> List[str]:
-    return [path for _, path, _ in plan if os.path.lexists(path)]
+    return [item.path for item in plan if item.expected.identity is not None]
 
 
 def plan_subtitles(transcripts: List[Transcript], options: ExportOptions,
                    named_among: Optional[List[Transcript]] = None) -> ExportPlan:
     base_of = export_base_paths(named_among or transcripts, options.output_dir, options.name_template)
-    return [(transcript, f"{base_of[transcript.key]}.{subtitle_format}", subtitle_format)
-            for transcript in transcripts
-            for subtitle_format in options.formats]
+    plan = []
+    identities = set()
+    for transcript in transcripts:
+        for subtitle_format in options.formats:
+            path = f"{base_of[transcript.key]}.{subtitle_format}"
+            state = _target_state(path)
+            if state.identity and state.identity[1]:
+                if state.identity in identities:
+                    raise InvalidExportName("alias")
+                identities.add(state.identity)
+            plan.append(PlannedFile(transcript, path, subtitle_format, state))
+    return plan
 
 
 def _without_empty_lines(transcript: Transcript) -> Transcript:
@@ -66,13 +115,24 @@ def _without_empty_lines(transcript: Transcript) -> Transcript:
     return replace(transcript, lines=kept)
 
 
-def _replace_file(path: str, text: str, encoding: str) -> None:
+def _write_file(item: PlannedFile, text: str, encoding: str) -> None:
     # Written beside the target first, so a failed write (a full disk) leaves the old file whole.
-    handle, partial_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix="sls-", suffix=".partial")
+    handle, partial_path = tempfile.mkstemp(dir=os.path.dirname(item.path), prefix="")
     try:
         with open(handle, "w", encoding=encoding, newline="\n") as partial_file:
             partial_file.write(text)
-        os.replace(partial_path, path)
+        if item.expected.identity is not None:
+            _check_unchanged(item)
+            os.replace(partial_path, item.path)
+        else:
+            # Publish atomically without replacing a file that appeared after the prompt.
+            try:
+                if os.name == "nt":
+                    os.rename(partial_path, item.path)
+                else:
+                    os.link(partial_path, item.path)
+            except FileExistsError as error:
+                raise InvalidExportName("changed") from error
     finally:
         if os.path.exists(partial_path):
             os.remove(partial_path)

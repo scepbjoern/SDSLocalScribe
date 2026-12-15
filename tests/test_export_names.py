@@ -4,10 +4,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cohere_asr.export_names import InvalidExportName, export_base_paths
 from cohere_asr.subtitle_writers import (SUBTITLE_FORMATS, WORD_TIMED_RENDERERS, ExportOptions,
-                                         existing_targets, write_subtitles)
+                                         existing_targets, plan_subtitles, replacements, write_planned, write_subtitles)
 from cohere_asr.transcript import SubtitleLine, Transcript
 
 
@@ -47,7 +48,86 @@ class ExportNamesTest(unittest.TestCase):
                          "{date.__class__}", "x{", "}", "😀" * 126, *'<>:"/\\|?*'):
             with self.subTest(template=repr(template)), self.assertRaises(InvalidExportName):
                 self.basename(template)
-        self.assertEqual(self.basename("x" * 251), "x" * 251)
+        for filler in "\u115f\u1160\u2800\u3164\uffa0":
+            with self.subTest(filler=repr(filler)), self.assertRaisesRegex(InvalidExportName, "empty"):
+                self.basename(" \u200b" + filler)
+            self.assertEqual(self.basename("X" + filler), "X" + filler)
+
+    @unittest.skipUnless(os.name == "nt", "Windows short names")
+    def test_new_and_existing_short_aliases_never_replace_long_names(self):
+        items = [Transcript(name + ".wav", "en", 1, []) for name in ("synthetic", "SYNTHE~1")]
+        for ext in ("srt", "txt"):
+            options = ExportOptions([ext], str(self.folder))
+            target = self.folder / ("synthetic." + ext)
+            for order in (items, items[::-1]):
+                with self.assertRaisesRegex(InvalidExportName, "alias"):
+                    write_subtitles(order, options)
+                self.assertFalse(target.exists())
+            target.write_bytes(b"original")
+            alias = self.folder / ("SYNTHE~1." + ext)
+            if alias.exists():  # Short name creation can be disabled per volume.
+                self.assertTrue(alias.samefile(target))
+            for selection in (items, items[1:]):
+                with self.assertRaisesRegex(InvalidExportName, "alias"):
+                    write_subtitles(selection, options)
+                self.assertEqual(target.read_bytes(), b"original")
+
+    @unittest.skipUnless(os.name == "nt", "Windows path limit")
+    def test_full_utf16_paths_checked_before_any_replacement(self):
+        options = ExportOptions(["srt", "txt"], str(self.folder), name_template="{profile}")
+        available = 259 - len(str(self.folder / "😀.txt").encode("utf-16-le")) // 2
+        self.item.profile_name = "😀" + "x" * available
+        for path in write_subtitles([self.item], options):
+            self.assertEqual(len(path.encode("utf-16-le")) // 2, 259)
+            self.assertTrue(Path(path).is_file())
+        first = Transcript("first.wav", "de", 1, [], profile_name="first")
+        saved = self.folder / "first.srt"
+        saved.write_bytes(b"original")
+        for extra in (1, 2):
+            self.item.profile_name = "😀" + "x" * (available + extra)
+            with self.assertRaisesRegex(InvalidExportName, "path_length"):
+                write_subtitles([first, self.item], options)
+            self.assertEqual(saved.read_bytes(), b"original")
+            self.assertFalse((self.folder / "first.txt").exists())
+        # The first file fits, but the second needs a four-character suffix.
+        first.profile_name = self.item.profile_name = "😀" + "x" * (available - 3)
+        with self.assertRaisesRegex(InvalidExportName, "path_length"):
+            plan_subtitles([first], options, [first, self.item])
+
+    def test_changed_or_removed_replacement_stops_entire_plan(self):
+        options = ExportOptions(["srt", "txt"], str(self.folder), name_template="test")
+        first, second = self.folder / "test.srt", self.folder / "test.txt"
+        first.write_bytes(b"keep")
+        for change in ("modify", "replace", "remove"):
+            second.write_bytes(b"test")
+            plan = plan_subtitles([self.item], options)
+            if change == "modify":
+                second.write_bytes(b"edited")
+            elif change == "replace":
+                temp = self.folder / "replacement"
+                temp.write_bytes(b"test")
+                temp.replace(second)
+            else:
+                second.unlink()
+            self.assertEqual(replacements(plan), [str(first), str(second)])
+            with self.assertRaisesRegex(InvalidExportName, "changed"):
+                write_planned(plan, options)
+            self.assertEqual(first.read_bytes(), b"keep")
+
+    def test_new_file_appearing_at_atomic_publish_is_preserved(self):
+        options = ExportOptions(["txt"], str(self.folder), name_template="new")
+        target = self.folder / "new.txt"
+        publish = os.rename if os.name == "nt" else os.link
+
+        def race(source, destination):
+            target.write_bytes(b"late")
+            publish(source, destination)
+
+        with mock.patch.object(os, publish.__name__, side_effect=race):
+            with self.assertRaisesRegex(InvalidExportName, "changed"):
+                write_subtitles([self.item], options)
+        self.assertEqual(target.read_bytes(), b"late")
+        self.assertEqual(list(self.folder.iterdir()), [target])
 
     def test_validates_suffixes_and_the_entire_batch_before_writing(self):
         other = Transcript("other.wav", "de", 1, [], profile_name="aux")

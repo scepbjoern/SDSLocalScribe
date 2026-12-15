@@ -1054,6 +1054,41 @@ class ExportDialogTest(WindowTestCase):
             self.assertFalse(self.window._may_replace(paths))
         self.assertEqual(shown, paths)
 
+    def test_new_target_during_confirmation_aborts_before_writing(self):
+        page = self.window.results_page
+        page.output_dir.set_folder(self.folder.name)
+        page.add_transcript(Transcript("talk.wav", "de", 1, []))
+        page.format_boxes["txt"].setChecked(True)
+        first, second = Path(self.folder.name, "talk.srt"), Path(self.folder.name, "talk.txt")
+        first.write_bytes(b"original")
+
+        def confirm(paths):
+            second.write_bytes(b"late")
+            return True
+
+        with mock.patch.object(self.window, "_may_replace", side_effect=confirm) as prompt, \
+                mock.patch.object(self.window, "_notify_error") as notify:
+            page.export_all.click()
+            prompt.assert_called_once_with([str(first)])
+            notify.assert_called_once_with(tr("names.changed"), title=tr("names.title"))
+        self.assertEqual(first.read_bytes(), b"original")
+        self.assertEqual(second.read_bytes(), b"late")
+
+    @unittest.skipUnless(os.name == "nt", "Windows path limit")
+    def test_preview_includes_folder_extension_and_collision_suffix(self):
+        page = self.window.results_page
+        page.output_dir.set_folder(self.folder.name)
+        for track in (1, 2):
+            page.add_transcript(Transcript("talk.wav", "de", 1, [], track))
+        dialog = ExportNameDialog(self.window, page.all_transcripts(), ("talk.wav", 2, 1), page.export_options())
+        room = 259 - len(str(Path(self.folder.name, " (2).srt")).encode("utf-16-le")) // 2
+        dialog.pattern.setText("X" * room)
+        self.assertTrue(dialog.yesButton.isEnabled())
+        dialog.pattern.setText("X" * (room + 1))
+        self.assertFalse(dialog.yesButton.isEnabled())
+        self.assertEqual(dialog.preview.toPlainText(), tr("names.path_length"))
+        dialog.deleteLater()
+
     def test_confirm_exact_targets_before_writing_anything(self):
         page = self.window.results_page
         page.name_template = "{profile}-v{version}"

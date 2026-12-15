@@ -409,6 +409,31 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "zh_CN": "文件名过长。请缩短规则或减少字段。",
         "en": "A file name is too long. Shorten the pattern or use fewer fields.",
     },
+    "names.path_length": {
+        "zh_TW": "完整路徑過長。請縮短檔名或選擇路徑較短的輸出資料夾。",
+        "zh_CN": "完整路径过长。请缩短文件名或选择路径较短的输出文件夹。",
+        "en": "An export path is too long. Shorten the file name or choose a shorter output folder.",
+    },
+    "names.alias": {
+        "zh_TW": "檔名可能指向同一檔案。請改用不同的完整檔名，避免使用 SYNTHE~1 等短檔名。",
+        "zh_CN": "文件名可能指向同一文件。请改用不同的完整文件名，避免使用 SYNTHE~1 等短文件名。",
+        "en": "Names may point to the same file. Use distinct names and avoid short names such as SYNTHE~1.",
+    },
+    "names.changed": {
+        "zh_TW": "匯出目標已變更。已停止匯出，請檢查檔案後再試一次。",
+        "zh_CN": "导出目标已更改。已停止导出，请检查文件后重试。",
+        "en": "An export target changed. Export stopped. Check the files and try again.",
+    },
+    "names.not_file": {
+        "zh_TW": "目標是資料夾或連結。請選擇其他檔名或輸出資料夾。",
+        "zh_CN": "目标是文件夹或链接。请选择其他文件名或输出文件夹。",
+        "en": "A target is a folder or link. Choose another name or output folder.",
+    },
+    "names.inaccessible": {
+        "zh_TW": "無法檢查匯出目標。請確認輸出資料夾及其權限。",
+        "zh_CN": "无法检查导出目标。请确认输出文件夹及其权限。",
+        "en": "Could not check the export targets. Check the output folder and its permissions.",
+    },
     "names.save_failed": {
         "zh_TW": "無法儲存檔名規則。請檢查設定資料夾權限。",
         "zh_CN": "无法保存文件名规则。请检查设置文件夹权限。",
