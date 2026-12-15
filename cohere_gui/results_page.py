@@ -6,14 +6,14 @@ from collections import Counter
 from html import escape
 from typing import Dict, List
 
-from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QHBoxLayout, QHeaderView,
                                QTableWidgetItem, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, PushButton, SwitchButton,
                             TableWidget, themeColor)
 
-from cohere_asr.export_names import export_base_paths
+from cohere_asr.export_names import export_base_paths, export_directory
 from cohere_asr.subtitle_writers import RENDERERS, SUBTITLE_FORMATS, WORD_TIMED_RENDERERS, ExportOptions
 from cohere_asr.transcript import ResultKey, SubtitleLine, Transcript
 
@@ -104,6 +104,7 @@ class ReviewTable(TableWidget):
 class ResultsPage(Page):
     export_requested = Signal(list)  # the Transcripts to export
     gemini_requested = Signal(object)
+    open_folder_failed = Signal(str)
     invalid_time = Signal(str)  # the text that was not a time
 
     def __init__(self, parent=None):
@@ -167,6 +168,10 @@ class ResultsPage(Page):
         rows.addWidget(option_row(tr("results.word_timing"), self.word_timing, tr("results.word_timing.hint")))
 
         self.output_dir = FolderPicker(tr("results.output_dir.placeholder"))
+        self.open_folder = PushButton(tr("results.open_folder"))
+        self.output_dir.layout().addWidget(self.open_folder)
+        self.open_folder.clicked.connect(self._open_output_folder)
+        self.output_dir.path.textChanged.connect(self._refresh_open_folder)
         rows.addWidget(option_row(tr("results.output_dir"), self.output_dir))
 
         self.encoding = ComboBox()
@@ -255,6 +260,23 @@ class ResultsPage(Page):
     def _selected(self):
         return self.transcripts.get(self.file_choice.currentData())
 
+    def output_folder(self, result=None) -> str:
+        configured = self.output_dir.folder()
+        return export_directory(result.source_path, configured) if result is not None else configured
+
+    def _refresh_open_folder(self) -> None:
+        self.open_folder.setEnabled(bool(self.output_dir.folder() or self._selected()))
+
+    def _open_output_folder(self) -> None:
+        path = self.output_folder(self._selected())
+        if not path:
+            return
+        if not os.path.isdir(path):
+            self.open_folder_failed.emit(tr("results.folder_missing"))
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(path))):
+            self.open_folder_failed.emit(tr("results.folder_open_failed"))
+
     def _request_export(self, *, all_results: bool) -> None:
         self.table.commit_current_edit()
         current = self._selected()
@@ -285,6 +307,7 @@ class ResultsPage(Page):
         self.export_current.setEnabled(has_result)
         self.export_all.setEnabled(has_result)
         self.gemini.setEnabled(has_result)
+        self._refresh_open_folder()
         if has_result:
             self._fill_table(self._shown_lines())
 

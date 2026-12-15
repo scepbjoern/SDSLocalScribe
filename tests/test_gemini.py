@@ -19,6 +19,7 @@ from cohere_gui.gemini_dialog import GeminiDialog
 from cohere_gui.i18n import UI_LANGUAGES, set_language, tr
 from cohere_gui.main_window import MainWindow
 from cohere_gui.profile_bar import ProfileNameDialog
+from cohere_gui.prompt_resources import STANDARD_PROMPTS
 from cohere_gui.settings import AppSettings, LanguageProfile, load_prompts, save_settings
 from cohere_gui.widgets import select_by_data
 
@@ -235,7 +236,7 @@ class ManualExportTest(unittest.TestCase):
         dialog.prompt.setPlainText("Übersicht")
         with patch.object(dialog, "_ask_name", return_value="Einzige"):
             dialog.save_as.click()
-        self.assertEqual(dialog.choice.count(), 1)
+        self.assertEqual(dialog.choice.count(), 6)
         stored = self.store.read_bytes()
         dialog.timestamps.click()
         before = dialog.package
@@ -256,7 +257,7 @@ class ManualExportTest(unittest.TestCase):
         save_settings(AppSettings(), self.settings)
         self.assertTrue(json.loads(self.store.read_text("utf-8")) == {"Kürze": "Übersicht\nÖffnen"})
         new = self.open_dialog()
-        new.choice.setCurrentIndex(0)
+        select_by_data(new.choice, "Kürze")
         self.assertTrue(new.prompt.toPlainText() == "Übersicht\nÖffnen")
         new.prompt.setPlainText("Änderung")
         with patch.object(new, "_ask_name", return_value="Neu"):
@@ -273,6 +274,73 @@ class ManualExportTest(unittest.TestCase):
         self.assertFalse(load_prompts(self.settings))
         self.assertFalse(new.delete.isEnabled())
 
+    def test_builtins_are_localized_and_ready_on_first_open(self):
+        self.assertEqual(len(STANDARD_PROMPTS), 5)
+        self.assertEqual(len(set(STANDARD_PROMPTS.values())), 5)
+        for language in UI_LANGUAGES:
+            set_language(language)
+            dialog = self.open_dialog()
+            self.assertEqual(dialog.choice.count(), 5)
+            for index, (key, original) in enumerate(STANDARD_PROMPTS.items()):
+                dialog.choice.setCurrentIndex(index)
+                self.assertEqual(dialog.choice.itemText(index),
+                                 tr("gemini.standard", name=tr(f"gemini.standard.{key}")))
+                self.assertEqual(dialog.prompt.toPlainText(), original)
+                self.assertIn("Schweizer Hochdeutsch", original)
+                self.assertNotIn("ß", original)
+                self.assertTrue(dialog.save_as.isEnabled())
+                self.assertFalse(dialog.revert.isEnabled())
+            self.assertFalse(self.store.exists())
+
+    def test_builtins_coexist_with_same_name_and_save_only_edited_copy(self):
+        name = tr("gemini.standard.summary")
+        initial = {name: "My existing prompt", "summary": "My other prompt"}
+        self.store.write_text(json.dumps(initial), encoding="utf-8")
+        original_file = self.store.read_bytes()
+        dialog = self.open_dialog()
+        select_by_data(dialog.choice, name)
+        personal_label = dialog.choice.itemText(dialog.choice.currentIndex())
+        self.assertEqual(dialog.prompt.toPlainText(), initial[name])
+        select_by_data(dialog.choice, ("standard", "summary"))
+        self.assertNotEqual(dialog.choice.itemText(dialog.choice.currentIndex()), personal_label)
+        self.assertEqual(dialog.prompt.toPlainText(), STANDARD_PROMPTS["summary"])
+        dialog.prompt.setPlainText("Mein Entwurf")
+        for button in (dialog.update_prompt, dialog.rename, dialog.delete):
+            self.assertFalse(button.isEnabled())
+            button.click()
+        self.assertEqual(self.store.read_bytes(), original_file)
+        self.assertTrue(dialog.revert.isEnabled())
+        dialog.revert.click()
+        self.assertEqual(dialog.prompt.toPlainText(), STANDARD_PROMPTS["summary"])
+        dialog.prompt.appendPlainText("Offene Fragen separat aufführen.")
+        expected = dialog.prompt.toPlainText()
+
+        def name_copy(box):
+            box.name.setText(name.upper())
+            self.assertFalse(box.yesButton.isEnabled())
+            box.name.setText("Eigene Übersicht")
+            self.assertTrue(box.yesButton.isEnabled())
+            return True
+
+        with patch.object(ProfileNameDialog, "exec", name_copy):
+            dialog.save_as.click()
+        self.assertEqual(load_prompts(self.settings), {**initial, "Eigene Übersicht": expected})
+        self.assertEqual(dialog.choice.currentData(), "Eigene Übersicht")
+        saved_file = self.store.read_bytes()
+
+        self.window.close()
+        restarted = MainWindow(AppSettings(), self.settings)
+        self.addCleanup(restarted.close)
+        for _ in range(2):
+            reopened = GeminiDialog(restarted, self.result, "", self.settings, restarted._may_replace)
+            self.assertEqual(reopened.choice.count(), 8)
+            select_by_data(reopened.choice, ("standard", "summary"))
+            self.assertEqual(reopened.prompt.toPlainText(), STANDARD_PROMPTS["summary"])
+            select_by_data(reopened.choice, "Eigene Übersicht")
+            self.assertEqual(reopened.prompt.toPlainText(), expected)
+            reopened.deleteLater()
+        self.assertEqual(self.store.read_bytes(), saved_file)
+
     def test_broken_templates_and_failed_writes(self):
         dialog = self.open_dialog()
         with patch.object(dialog, "_ask_name", return_value="Test"), \
@@ -284,6 +352,9 @@ class ManualExportTest(unittest.TestCase):
         damaged = self.open_dialog()
         self.assertIsNone(damaged.prompts)
         self.assertTrue(damaged.save.isEnabled())
+        self.assertFalse(damaged.save_as.isEnabled())
+        select_by_data(damaged.choice, ("standard", "cleanup"))
+        self.assertEqual(damaged.prompt.toPlainText(), STANDARD_PROMPTS["cleanup"])
         self.assertEqual(self.store.read_bytes(), b"{")
 
     def test_nested_template_and_replacement_dialogs(self):
@@ -324,6 +395,9 @@ class ManualExportTest(unittest.TestCase):
         self.assertEqual((page.horizontalScrollBar().maximum(), page.verticalScrollBar().maximum()), (0, 0))
         self.assertTrue(page.gemini.isVisible())
         self.assertTrue(self.window.rect().contains(page.gemini.mapTo(self.window, page.gemini.rect().bottomRight())))
+        self.assertTrue(page.open_folder.isVisible())
+        self.assertTrue(self.window.rect().contains(
+            page.open_folder.mapTo(self.window, page.open_folder.rect().bottomRight())))
         for language in UI_LANGUAGES:
             set_language(language)
             dialog = GeminiDialog(self.window, self.result, "test.txt", self.settings, self.window._may_replace)

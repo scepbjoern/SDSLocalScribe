@@ -13,6 +13,7 @@ from cohere_asr.transcript import Transcript
 
 from .i18n import tr
 from .profile_bar import ProfileChoice, ProfileConfirmationDialog, ProfileNameDialog
+from .prompt_resources import STANDARD_PROMPTS
 from .settings import load_prompts, save_prompts
 from .time_text import format_time
 
@@ -41,10 +42,9 @@ class GeminiDialog(MessageBoxBase):
         prompt_row = QHBoxLayout()
         prompt_row.addWidget(BodyLabel(tr("gemini.prompt")))
         prompt_row.addStretch()
-        if self.prompts is not None:
-            self.revert = PushButton(tr("profile.reset"))
-            self.revert.clicked.connect(self._load)
-            prompt_row.addWidget(self.revert)
+        self.revert = PushButton(tr("profile.reset"))
+        self.revert.clicked.connect(self._load)
+        prompt_row.addWidget(self.revert)
         self.viewLayout.addLayout(prompt_row)
         self.prompt = PlainTextEdit()
         self.prompt.setAccessibleName(tr("gemini.prompt"))
@@ -88,7 +88,6 @@ class GeminiDialog(MessageBoxBase):
         except (OSError, ValueError, RecursionError):
             self.prompts = None
             self.viewLayout.addWidget(CaptionLabel(tr("gemini.read_error")))
-            return
         row = QHBoxLayout()
         self.choice = ProfileChoice()
         self.choice.fallback = "gemini.templates"
@@ -111,13 +110,23 @@ class GeminiDialog(MessageBoxBase):
     def _select(self, name):
         with QSignalBlocker(self.choice):
             self.choice.clear()
-            for key in self.prompts:
-                self.choice.addItem(key, userData=key)
+            for key in STANDARD_PROMPTS:
+                label = tr(f"gemini.standard.{key}")
+                self.choice.addItem(tr("gemini.standard", name=label), userData=("standard", key))
+            for key in self.prompts or ():
+                self.choice.addItem(tr("gemini.personal", name=key), userData=key)
             self.choice.setCurrentIndex(self.choice.findData(name))
-        self.choice.setEnabled(bool(self.prompts))
+
+    def _saved_prompt(self):
+        selection = self.choice.currentData()
+        if isinstance(selection, tuple):
+            return STANDARD_PROMPTS[selection[1]]
+        return (self.prompts or {}).get(selection)
 
     def _load(self):
-        self.prompt.setPlainText(self.prompts[self.choice.currentData()])
+        saved = self._saved_prompt()
+        if saved is not None:
+            self.prompt.setPlainText(saved)
         self._refresh()
 
     def _refresh(self):
@@ -130,14 +139,14 @@ class GeminiDialog(MessageBoxBase):
         self.save.setEnabled(valid)
         self.copy.setEnabled(valid)
         self.status.setText("" if valid else tr("gemini.required"))
-        if self.prompts is not None:
-            name = self.choice.currentData()
-            self.save_as.setEnabled(valid)
-            modified = bool(name) and self.prompts[name] != prompt
-            self.revert.setEnabled(modified)
-            self.update_prompt.setEnabled(valid and modified)
-            self.rename.setEnabled(bool(name))
-            self.delete.setEnabled(bool(name))
+        saved = self._saved_prompt()
+        modified = saved is not None and saved != prompt
+        personal = isinstance(self.choice.currentData(), str)
+        self.save_as.setEnabled(valid and self.prompts is not None)
+        self.revert.setEnabled(modified)
+        self.update_prompt.setEnabled(personal and valid and modified)
+        self.rename.setEnabled(personal)
+        self.delete.setEnabled(personal)
 
     def _persist(self, prompts, selected):
         try:

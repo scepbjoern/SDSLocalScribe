@@ -23,7 +23,8 @@ class ProfileChoice(ComboBox):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.setText(self.currentData() or tr(self.fallback))
+        index = self.currentIndex()
+        self.setText(self.itemText(index) if index >= 0 else tr(self.fallback))
 
 
 class ProfileNameDialog(MessageBoxBase):

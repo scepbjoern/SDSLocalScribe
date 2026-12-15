@@ -93,6 +93,7 @@ class MainWindow(FluentWindow):
         self.transcribe_page.cancel_requested.connect(self.cancel_transcription)
         self.results_page.export_requested.connect(self.export)
         self.results_page.gemini_requested.connect(self._prepare_gemini)
+        self.results_page.open_folder_failed.connect(self._notify_error)
         self.results_page.file_names.clicked.connect(self._configure_names)
         self.results_page.invalid_time.connect(lambda text: self._notify_error(tr("results.bad_time", value=text)))
 
@@ -262,7 +263,7 @@ class MainWindow(FluentWindow):
             self._notify_error(tr("gemini.empty"))
             return
         try:
-            folder = page.output_dir.folder() or os.path.dirname(os.path.abspath(result.source_path))
+            folder = page.output_folder(result)
             stem = page.suggested_basename(result) + "_gemini"
             check_export_stem(folder, stem)
             path = os.path.join(folder, stem + ".txt")

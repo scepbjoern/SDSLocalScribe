@@ -104,12 +104,17 @@ def _check_length(folder: str, name: str) -> None:
         _check_windows_path(folder, name)
 
 
+def export_directory(source_path: str, output_dir: Optional[str]) -> str:
+    """Use the configured output folder or the source file's parent."""
+    return output_dir or os.path.dirname(os.path.abspath(source_path))
+
+
 def _allocate(candidates: Iterable[Tuple[str, str]], output_dir: Optional[str]) -> List[str]:
     taken = set()
     bases = []
     directories = {}
     for path, stem in candidates:
-        folder = output_dir or os.path.dirname(os.path.abspath(path))
+        folder = export_directory(path, output_dir)
         if folder not in directories:
             directories[folder] = os.path.normcase(os.path.realpath(folder))
         directory = directories[folder]

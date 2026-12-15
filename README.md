@@ -66,6 +66,10 @@ On Windows, keep the full path below 260 UTF-16 units and avoid names resembling
 
 **Manual Gemini export (source version).** Select the track and version in **Results & export → Gemini text…**. Edit the prompt, optionally include timestamps and review the preview. It uses the corrected lines and skips cleared ones. **Save UTF-8 text…** suggests the export name with `_gemini.txt` appended. If the suggestion is invalid, choose your own file name. Choose a local destination and check any replacement prompt. **Copy text** puts the preview on the clipboard only when clicked. The app sends nothing to Gemini. Review sensitive details before sharing the text yourself.
 
+**Prompt templates.** The template list includes five built-in prompts in Swiss Standard German for a short summary, meeting minutes, tasks and decisions, transcript cleanup, and a follow-up email. Edit the selected prompt in the draft, use **Revert** to restore it, or select **Save prompt as…** to keep an editable personal copy.
+
+**Open the output folder.** Select **Open folder** next to **Output folder** to open the configured folder in your file manager. With a blank field, the button opens the selected result's source folder. The folder must already exist.
+
 Use **Save prompt as…** to name a reusable prompt. Select a template to load, update, rename or delete it. **Revert** restores the selected prompt and discards your draft. Only template names and prompt text are stored in `prompt-templates.json` beside `settings.json`, shared across profiles. Keep private content out of the prompt if you save it.
 
 **Local profiles (source version).** Choose the model or folder, device and precision on **Model**. On **Transcribe**, set the language, transcript style, silence detection and threshold, Chinese characters and content type. Use **Save as…** to name this combination. Select a profile before pressing **Start**. Switching profiles keeps your files, results, export options and app settings in place. Profile controls are locked during loading and transcription.

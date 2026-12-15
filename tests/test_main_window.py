@@ -85,6 +85,80 @@ def make_model_folder(root):
         (root / name).touch()
 
 
+@mock.patch("cohere_gui.results_page.QDesktopServices.openUrl", return_value=True)
+class OpenOutputFolderTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.settings = self.root / "settings.json"
+        self.addCleanup(set_language, "en")
+        set_language("en")
+
+    def make_window(self):
+        window = MainWindow(AppSettings(), str(self.settings))
+        self.addCleanup(window.close)
+        return window
+
+    def test_folder_uses_live_field_or_selected_source(self, open_url):
+        page = self.make_window().results_page
+        self.assertFalse(page.open_folder.isEnabled())
+        page.open_folder.click()
+        open_url.assert_not_called()
+        first = self.root / "Test folder"
+        second = self.root / "Übung #2"
+        first.mkdir()
+        second.mkdir()
+
+        def click_and_expect(folder):
+            open_url.reset_mock()
+            page.open_folder.click()
+            open_url.assert_called_once()
+            url = open_url.call_args.args[0]
+            self.assertTrue(url.isLocalFile())
+            self.assertEqual(Path(url.toLocalFile()), folder)
+
+        page.output_dir.path.setText(str(first))
+        click_and_expect(first)
+        page.output_dir.path.setText(str(second))
+        click_and_expect(second)
+        first_result = Transcript(str(first / "one.wav"), "en", 1, [])
+        page.add_transcript(first_result)
+        page.add_transcript(Transcript(str(second / "two.wav"), "en", 1, []))
+        click_and_expect(second)
+        page.output_dir.path.clear()
+        click_and_expect(second)
+        select_by_data(page.file_choice, first_result.key)
+        page.name_template = "{invalid}"
+        click_and_expect(first)
+        self.assertFalse(list(first.iterdir()))
+        self.assertFalse(list(second.iterdir()))
+        self.assertFalse(self.settings.exists())
+
+    def test_invalid_folder_and_launch_failure_in_each_language(self, open_url):
+        regular_file = self.root / "file.txt"
+        regular_file.touch()
+        missing = self.root / "missing"
+        open_url.return_value = False
+        for language in UI_LANGUAGES:
+            set_language(language)
+            window = self.make_window()
+            page = window.results_page
+            self.assertEqual(page.open_folder.text(), tr("results.open_folder"))
+            with mock.patch("cohere_gui.main_window.InfoBar.error") as error:
+                open_url.reset_mock()
+                for invalid in (missing, regular_file):
+                    page.output_dir.set_folder(str(invalid))
+                    page.open_folder.click()
+                    self.assertEqual(error.call_args.args[1], tr("results.folder_missing"))
+                open_url.assert_not_called()
+                page.output_dir.set_folder(str(self.root))
+                page.open_folder.click()
+                open_url.assert_called_once()
+                self.assertEqual(error.call_args.args[1], tr("results.folder_open_failed"))
+        self.assertEqual(list(self.root.iterdir()), [regular_file])
+
+
 class SettingsLockTest(unittest.TestCase):
     def setUp(self):
         self.addCleanup(set_language, "en")

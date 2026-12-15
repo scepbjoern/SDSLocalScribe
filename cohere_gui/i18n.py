@@ -305,6 +305,17 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Empty: the source file's folder",
     },
     "results.encoding": {"zh_TW": "文字編碼", "zh_CN": "文本编码", "en": "Encoding"},
+    "results.open_folder": {"zh_TW": "開啟資料夾", "zh_CN": "打开文件夹", "en": "Open folder"},
+    "results.folder_missing": {
+        "zh_TW": "找不到輸出資料夾。請選擇已存在的資料夾。",
+        "zh_CN": "找不到输出文件夹。请选择已存在的文件夹。",
+        "en": "The output folder does not exist or is unavailable. Choose an existing folder.",
+    },
+    "results.folder_open_failed": {
+        "zh_TW": "無法在檔案管理員中開啟輸出資料夾。",
+        "zh_CN": "无法在文件管理器中打开输出文件夹。",
+        "en": "Could not open the output folder in your file manager.",
+    },
     "results.encoding.utf8": {"zh_TW": "UTF-8", "zh_CN": "UTF-8", "en": "UTF-8"},
     "results.encoding.utf8_bom": {
         "zh_TW": "UTF-8（含 BOM，舊版播放器）",
@@ -326,6 +337,17 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Nothing is sent. Review the text and share it with Gemini yourself if you choose.",
     },
     "gemini.templates": {"zh_TW": "提示詞範本", "zh_CN": "提示词模板", "en": "Prompt templates"},
+    "gemini.standard": {
+        "zh_TW": "內建 · {name}", "zh_CN": "内置 · {name}", "en": "Built-in · {name}",
+    },
+    "gemini.personal": {
+        "zh_TW": "自訂 · {name}", "zh_CN": "自定义 · {name}", "en": "Personal · {name}",
+    },
+    "gemini.standard.summary": {"zh_TW": "簡要摘要", "zh_CN": "简要摘要", "en": "Short summary"},
+    "gemini.standard.minutes": {"zh_TW": "會議記錄", "zh_CN": "会议记录", "en": "Meeting minutes"},
+    "gemini.standard.actions": {"zh_TW": "任務與決議", "zh_CN": "任务与决议", "en": "Tasks and decisions"},
+    "gemini.standard.cleanup": {"zh_TW": "潤飾逐字稿", "zh_CN": "润色转录文本", "en": "Clean up transcript"},
+    "gemini.standard.follow_up": {"zh_TW": "後續郵件", "zh_CN": "后续邮件", "en": "Follow-up email"},
     "gemini.save_as": {"zh_TW": "另存提示詞…", "zh_CN": "提示词另存为…", "en": "Save prompt as…"},
     "gemini.prompt": {"zh_TW": "提示詞", "zh_CN": "提示词", "en": "Prompt"},
     "gemini.transcript": {"zh_TW": "逐字稿", "zh_CN": "转录文本", "en": "Transcript"},
@@ -341,9 +363,9 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "gemini.copy": {"zh_TW": "複製文字", "zh_CN": "复制文本", "en": "Copy text"},
     "gemini.close": {"zh_TW": "關閉", "zh_CN": "关闭", "en": "Close"},
     "gemini.read_error": {
-        "zh_TW": "無法讀取提示詞範本，已停用範本編輯。",
-        "zh_CN": "无法读取提示词模板，已停用模板编辑。",
-        "en": "Cannot read prompt templates. Template changes are disabled.",
+        "zh_TW": "無法讀取自訂範本，已停用範本儲存。",
+        "zh_CN": "无法读取自定义模板，已停用模板保存。",
+        "en": "Cannot read personal templates. Template saving is disabled.",
     },
     "gemini.write_error": {
         "zh_TW": "無法儲存範本，請檢查設定資料夾。",
