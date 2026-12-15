@@ -2,7 +2,9 @@
 """The app icon and the release zips."""
 
 import os
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +21,38 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "packaging"))
 import pack_release  # noqa: E402
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+@unittest.skipUnless(os.name == "nt", "Windows command launcher")
+class WindowsLauncherTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name, "Source tree")
+        self.folder.mkdir()
+        self.launcher = self.folder / "SDSLocalScribe.cmd"
+        shutil.copyfile(Path(__file__).resolve().parents[1] / self.launcher.name, self.launcher)
+
+    def launch(self, venv):
+        return subprocess.run(["cmd.exe", "/d", "/c", str(self.launcher)], cwd=self.folder.parent,
+                              env=dict(os.environ, SDSLOCALSCRIBE_VENV=venv), stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=20)
+
+    def test_missing_environment_reports_the_expected_interpreter(self):
+        for venv in ("", str(self.folder / "Other environment")):
+            with self.subTest(venv=venv):
+                result = self.launch(venv)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Cannot find", result.stdout)
+                self.assertIn(br"Other environment\Scripts\python.exe" if venv else br".venv\Scripts\python.exe",
+                              result.stdout)
+
+    @unittest.skipUnless(Path(sys.executable).parent.name.lower() == "scripts", "Requires a Windows venv")
+    def test_external_environment_runs_the_entry_point_next_to_the_launcher(self):
+        (self.folder / "CohereTranscribeGUI.py").write_text("print('entry point reached')", encoding="utf-8")
+        result = self.launch(str(Path(sys.executable).parents[1]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"entry point reached", result.stdout)
 
 
 class AppIconTest(unittest.TestCase):

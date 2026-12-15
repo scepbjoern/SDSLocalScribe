@@ -48,7 +48,7 @@
 第一次转录前，打开 **模型 → 本机文件夹…**，选择完整的 Cohere Transcribe 2.0（2B 或 nano）模型文件夹，其中应包含 `config.json`、权重、处理器和分词器文件以及 `alignment_tokenizer/`。2B 和 nano 选项仅读取本机 Hugging Face 缓存中经过测试的版本。本版本的 **开始转录** 和 **加载模型** 均不会下载模型。
 
 1. **转录**：添加文件（也可以直接拖进窗口），选择语言，点 **开始转录**。
-2. **结果与导出**：检查字幕，双击可以修改。勾选格式后导出，字幕会保存在原始文件旁边。
+2. 在**结果与导出**中双击修改字幕，勾选格式后导出。所有配置方案共用**输出文件夹**，关闭程序时会保存此设置。留空时，字幕会保存在各自的源文件旁边。
 3. **模型**：切换模型或改用 CPU。
 4. **设置**（左下角齿轮）：界面语言、浅色或深色外观。
 
@@ -72,7 +72,7 @@
 | 出现“CUDA out of memory” | 关闭其他使用显卡的程序，或在 **模型** 页改用 nano。 |
 | 只用 CPU、速度很慢 | 把 NVIDIA 驱动程序更新到 570 版以上。 |
 | 进度条停住一阵子 | 通常是笑声或拖长的声音正在重新转录，稍等就会继续。 |
-| 其他问题 | 日志在 `%LOCALAPPDATA%\CohereTranscribeGUI\app.log`。反馈问题时可以附上，但请先删掉里面的文件名。 |
+| 其他问题 | 源代码版的 `app.log` 与**设置**页面显示的设置文件在同一文件夹中。 |
 
 ## 准确度：与 Whisper 比较
 
@@ -94,7 +94,18 @@ Whisper 是用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.1.1
 
 ## 从源代码运行
 
-请在本版本的源代码根目录运行以下命令。需要 git 和 [uv](https://docs.astral.sh/uv/)。
+**Windows 已有环境。** 双击 `SDSLocalScribe.cmd` 即可使用同一目录中已准备好的 `.venv`。启动器不会安装任何软件。如需使用单独的环境，请将以下内容保存为源代码目录外的私人 `.cmd` 文件，替换示例路径后双击运行。
+
+```bat
+@echo off
+setlocal
+set "SDSLOCALSCRIBE_VENV=D:\Python environments\Speech"
+call "D:\Source code\SDSLocalScribe\SDSLocalScribe.cmd"
+```
+
+所有启动方式默认使用独立的 `settings.json`，Windows 位于 `%LOCALAPPDATA%\SDSLocalScribe`，Linux 位于 `~/.config/SDSLocalScribe`。不会导入上游版本的设置。如需单独保存一组配置方案，请在 `call` 前添加 `set "SDSLOCALSCRIBE_CONFIG_DIR=D:\My settings\Speech"`，指定源代码目录外的专用文件夹绝对路径。每个设置文件同一时间只能由一个窗口使用。
+
+**新建环境。** 请在本版本的源代码根目录运行以下命令。需要 git 和 [uv](https://docs.astral.sh/uv/)。
 
 **Windows**（PowerShell；安装 uv：`winget install astral-sh.uv`）：
 
@@ -118,7 +129,6 @@ Linux 上窗口打不开、错误信息提到 "xcb" 时，运行 `sudo apt insta
 
 - 测试：`.venv\Scripts\python -m unittest discover tests`（Linux：`.venv/bin/python`），不需要模型或 GPU。
 - 构建 Windows 发布版：`.\packaging\build_exe.ps1 -Version 1.0.0`，输出到 `dist\`。
-- 设置文件：Windows 在 `%LOCALAPPDATA%\CohereTranscribeGUI`，Linux 在 `~/.config/CohereTranscribeGUI`。
 - **模型缓存文件夹** 留空时使用 Hugging Face 默认缓存。
 - `transformers` 固定在一个测试过的开发版 commit，因为 Cohere Transcribe 2.0 还没进正式版。
 

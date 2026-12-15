@@ -29,7 +29,13 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("CohereTranscribeGUI")
     app.setWindowIcon(app_icon())
-    return _run_with_settings(app, settings_path())
+    try:
+        settings_file = settings_path()
+    except ValueError:
+        set_language(resolve_language("auto"))
+        QMessageBox.warning(None, tr("app.title"), tr("app.settings_path_invalid"))
+        return 1
+    return _run_with_settings(app, settings_file)
 
 
 def _run_with_settings(app: QApplication, settings_file: str) -> int:

@@ -48,7 +48,7 @@ It does not label speakers or translate (the model does neither).
 Before the first transcription, open **Model → Local folder…** and select a complete Cohere Transcribe 2.0 (2B or nano) folder containing `config.json`, weights, processor and tokenizer files, and `alignment_tokenizer/`. The named 2B and nano options use only the tested revisions in the local Hugging Face cache. **Start** and **Load model** never download models in this version.
 
 1. **Transcribe**: add files (or drag them onto the window), pick the language, press **Start**.
-2. **Results & export**: check the subtitles and double-click to fix them. Tick the formats and export; subtitles are saved next to the original files.
+2. On **Results & export**, double-click to correct subtitles, select formats and export. **Output folder** applies to all profiles and is saved when you close the app. Leave it empty to export next to each source file.
 3. **Model** lets you switch models or use the CPU.
 4. **Settings** (gear, bottom left): interface language and light or dark theme.
 
@@ -72,7 +72,7 @@ Tips:
 | "CUDA out of memory" | Close other programs that use the graphics card, or switch to nano on the **Model** page. |
 | It only uses the CPU and is slow | Update the NVIDIA driver to version 570 or later. |
 | The progress bar stops for a while | Usually laughter or a drawn-out sound being transcribed again; it continues on its own. |
-| Something else | The log is at `%LOCALAPPDATA%\CohereTranscribeGUI\app.log`. You can attach it to an issue; remove your file names from it first. |
+| Something else | In the source version, find `app.log` next to the settings file shown on **Settings**. |
 
 ## Accuracy compared with Whisper
 
@@ -94,7 +94,18 @@ Read speech is clean; noise, music or casual conversation can change the results
 
 ## Run from source
 
-Run these commands from the root of this source tree. You need git and [uv](https://docs.astral.sh/uv/).
+**Windows with an existing environment.** Double-click `SDSLocalScribe.cmd` to use the prepared `.venv` beside it. The launcher installs nothing. To reuse a separate environment, save this as a private `.cmd` outside the checkout, replace the example paths and double-click it.
+
+```bat
+@echo off
+setlocal
+set "SDSLOCALSCRIBE_VENV=D:\Python environments\Speech"
+call "D:\Source code\SDSLocalScribe\SDSLocalScribe.cmd"
+```
+
+All launch methods use a separate `settings.json` in `%LOCALAPPDATA%\SDSLocalScribe` on Windows or `~/.config/SDSLocalScribe` on Linux by default. Upstream settings are never imported. For a separate set of profiles, add `set "SDSLOCALSCRIBE_CONFIG_DIR=D:\My settings\Speech"` before `call`. Choose a dedicated absolute folder outside the checkout. Only one window can use each settings file at a time.
+
+**New environment.** Run these commands from the root of this source tree. You need git and [uv](https://docs.astral.sh/uv/).
 
 **Windows** (PowerShell; install uv with `winget install astral-sh.uv`):
 
@@ -118,7 +129,6 @@ If the window does not open on Linux and the error mentions "xcb", run `sudo apt
 
 - Tests: `.venv\Scripts\python -m unittest discover tests` (Linux: `.venv/bin/python`). None needs the model or a GPU.
 - Build the Windows release: `.\packaging\build_exe.ps1 -Version 1.0.0`; it writes to `dist\`.
-- Settings live in `%LOCALAPPDATA%\CohereTranscribeGUI` on Windows and `~/.config/CohereTranscribeGUI` on Linux.
 - An empty **Model cache folder** uses the default Hugging Face cache.
 - `transformers` is pinned to a tested development commit, because Cohere Transcribe 2.0 is not in a release yet.
 

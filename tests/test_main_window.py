@@ -440,6 +440,19 @@ class ProfilesTest(WindowTestCase):
         window.results_page.store_settings(actual)
         self.assertEqual(actual, global_settings)
 
+    def test_output_folder_survives_profile_changes_and_restart(self):
+        target = os.path.join(self.folder.name, "New output")
+        self.window.results_page.output_dir.set_folder(target)
+        self.bar.choice.setCurrentIndex(0)
+        path = self.window.settings_file
+        self.window.close()
+        self.window = MainWindow(load_settings(path), path)
+        self.window.profile_bar.choice.setCurrentIndex(1)
+        page = self.window.results_page
+        self.assertEqual(page.export_options().output_dir, target)
+        page.output_dir.set_folder("")
+        self.assertIsNone(page.export_options().output_dir)
+
     def test_switch_is_locked_during_load_and_batch_then_start_uses_the_new_profile(self):
         self.window.transcribe_page.add_paths(["another.wav"])
         self.press_start()

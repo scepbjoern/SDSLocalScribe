@@ -23,6 +23,11 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "zh_CN": "另一个窗口正在使用这组设置和配置方案。请先关闭该窗口，再重新启动。",
         "en": "Another window is using these settings and profiles. Close that window before starting again.",
     },
+    "app.settings_path_invalid": {
+        "zh_TW": "請將 SDSLOCALSCRIBE_CONFIG_DIR 設為設定資料夾的絕對路徑，然後重新啟動。",
+        "zh_CN": "请将 SDSLOCALSCRIBE_CONFIG_DIR 设为设置文件夹的绝对路径，然后重新启动。",
+        "en": "Set SDSLOCALSCRIBE_CONFIG_DIR to an absolute settings folder path and try again.",
+    },
     "app.settings_lock_failed": {
         "zh_TW": "無法鎖定設定檔案。請確認設定資料夾可供寫入，再重新啟動。",
         "zh_CN": "无法锁定设置文件。请确认设置文件夹可写，然后重新启动。",

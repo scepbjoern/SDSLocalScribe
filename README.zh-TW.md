@@ -48,7 +48,7 @@
 第一次轉錄前，開啟 **模型 → 本機資料夾…**，選擇完整的 Cohere Transcribe 2.0（2B 或 nano）模型資料夾，其中應包含 `config.json`、權重、處理器和分詞器檔案以及 `alignment_tokenizer/`。2B 和 nano 選項只讀取本機 Hugging Face 快取中經過測試的版本。本版本的 **開始轉錄** 和 **載入模型** 均不會下載模型。
 
 1. **轉錄**：加入檔案（也可以直接拖進視窗），選擇語言，按 **開始轉錄**。
-2. **結果與匯出**：檢查字幕，雙擊可以修改。勾選格式後按匯出，字幕會存在原始檔案旁邊。
+2. 在**結果與匯出**中按兩下修改字幕，勾選格式後匯出。所有設定檔共用**輸出資料夾**，關閉程式時會儲存此設定。留空時，字幕會存在各自的原始檔案旁邊。
 3. **模型**：切換模型或改用 CPU。
 4. **設定**（左下角齒輪）：介面語言、淺色或深色外觀。
 
@@ -72,7 +72,7 @@
 | 出現「CUDA out of memory」 | 關掉其他使用顯示卡的程式，或在 **模型** 頁改用 nano。 |
 | 只用 CPU、速度很慢 | 把 NVIDIA 驅動程式更新到 570 版以上。 |
 | 進度列停住一陣子 | 通常是笑聲或拉長的聲音正在重新轉錄，等一下就會繼續。 |
-| 其他問題 | 記錄檔在 `%LOCALAPPDATA%\CohereTranscribeGUI\app.log`。回報問題時可以附上，但請先刪掉裡面的檔名。 |
+| 其他問題 | 原始碼版的 `app.log` 與**設定**頁面顯示的設定檔案在同一資料夾中。 |
 
 ## 準確度：與 Whisper 比較
 
@@ -94,7 +94,18 @@ Whisper 是用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.1.1
 
 ## 從原始碼執行
 
-請在本版本的原始碼根目錄執行以下指令。需要 git 和 [uv](https://docs.astral.sh/uv/)。
+**Windows 已有環境。** 按兩下 `SDSLocalScribe.cmd` 即可使用同一目錄中已備妥的 `.venv`。啟動器不會安裝任何軟體。如需使用獨立環境，請將以下內容另存為原始碼目錄外的私人 `.cmd` 檔案，替換範例路徑後按兩下執行。
+
+```bat
+@echo off
+setlocal
+set "SDSLOCALSCRIBE_VENV=D:\Python environments\Speech"
+call "D:\Source code\SDSLocalScribe\SDSLocalScribe.cmd"
+```
+
+所有啟動方式預設使用獨立的 `settings.json`，Windows 位於 `%LOCALAPPDATA%\SDSLocalScribe`，Linux 位於 `~/.config/SDSLocalScribe`。不會匯入上游版本的設定。如需另外儲存一組設定檔，請在 `call` 前加入 `set "SDSLOCALSCRIBE_CONFIG_DIR=D:\My settings\Speech"`，指定原始碼目錄外專用資料夾的絕對路徑。每個設定檔案同一時間只能由一個視窗使用。
+
+**建立新環境。** 請在本版本的原始碼根目錄執行以下指令。需要 git 和 [uv](https://docs.astral.sh/uv/)。
 
 **Windows**（PowerShell；安裝 uv：`winget install astral-sh.uv`）：
 
@@ -118,7 +129,6 @@ Linux 上視窗打不開、錯誤訊息提到 "xcb" 時，執行 `sudo apt insta
 
 - 測試：`.venv\Scripts\python -m unittest discover tests`（Linux：`.venv/bin/python`），不需要模型或 GPU。
 - 建置 Windows 發行版：`.\packaging\build_exe.ps1 -Version 1.0.0`，輸出到 `dist\`。
-- 設定檔：Windows 在 `%LOCALAPPDATA%\CohereTranscribeGUI`，Linux 在 `~/.config/CohereTranscribeGUI`。
 - **模型快取資料夾** 留空時使用 Hugging Face 預設快取。
 - `transformers` 固定在一個測試過的開發版 commit，因為 Cohere Transcribe 2.0 還沒進正式版。
 

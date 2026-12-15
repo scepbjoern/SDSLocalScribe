@@ -1,14 +1,11 @@
 # coding:utf-8
-"""User settings, saved per user in the system's app-config folder.
-
-Nothing is saved inside the program folder, so the repo stays free of
-personal paths and anyone can run it from anywhere.
-"""
+"""SDSLocalScribe settings, separate from the upstream application's files."""
 
 import json
 import os
 import unicodedata
 from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
 from typing import Dict, List
 
 from PySide6.QtCore import QStandardPaths
@@ -20,7 +17,7 @@ from cohere_asr.transcriber import DEFAULT_PRECISION, TORCH_DTYPES
 from cohere_asr.voice_detection import VoiceDetection
 from cohere_asr.word_grouping import LineStyle
 
-APP_FOLDER_NAME = "CohereTranscribeGUI"
+APP_FOLDER_NAME = "SDSLocalScribe"
 SETTINGS_FILE_NAME = "settings.json"
 
 
@@ -53,8 +50,13 @@ class AppSettings(LanguageProfile):
 
 
 def settings_path() -> str:
-    config_root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericConfigLocation)
-    return os.path.join(config_root, APP_FOLDER_NAME, SETTINGS_FILE_NAME)
+    folder = os.environ.get("SDSLOCALSCRIBE_CONFIG_DIR")
+    if not folder:
+        root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericConfigLocation)
+        folder = os.path.join(root, APP_FOLDER_NAME)
+    if not Path(folder).is_absolute():
+        raise ValueError("The settings folder must be an absolute path")
+    return os.path.join(folder, SETTINGS_FILE_NAME)
 
 
 def profile_key(name: str) -> str:

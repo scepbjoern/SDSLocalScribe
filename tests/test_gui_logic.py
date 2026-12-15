@@ -8,12 +8,13 @@ import tempfile
 import unittest
 from dataclasses import asdict
 from pathlib import Path
+from unittest import mock
 
 from cohere_asr.progress import Stage
 from cohere_gui.i18n import STRINGS, UI_LANGUAGES, set_language
 from cohere_gui.progress_estimate import (STAGE_SHARES_WITH_VOICE_DETECTION, STAGE_SHARES_WITHOUT_VOICE_DETECTION,
                                           BatchProgress)
-from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings
+from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings, settings_path
 from cohere_gui.time_text import format_duration, format_time, parse_time
 
 GUI_SOURCE = Path(__file__).resolve().parent.parent / "cohere_gui"
@@ -59,6 +60,29 @@ class TranslationTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
+    @mock.patch.dict(os.environ, SDSLOCALSCRIBE_CONFIG_DIR="")
+    def test_default_settings_are_independent_of_upstream(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("cohere_gui.settings.QStandardPaths") as paths:
+            paths.writableLocation.return_value = folder
+            original = Path(folder, "CohereTranscribeGUI", "settings.json")
+            save_settings(AppSettings(theme="dark"), str(original))
+            self.assertEqual(Path(settings_path()), Path(folder, "SDSLocalScribe", "settings.json"))
+            self.assertEqual(load_settings(settings_path()), AppSettings())
+            saved = AppSettings(profiles={"Test": LanguageProfile()})
+            save_settings(saved, settings_path())
+            self.assertEqual(load_settings(str(original)), AppSettings(theme="dark"))
+            original.write_text("{}", encoding="utf-8")
+            self.assertEqual(load_settings(settings_path()), saved)
+
+    def test_custom_settings_folder_must_be_absolute(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ):
+            target = Path(folder, "Local settings")
+            os.environ["SDSLOCALSCRIBE_CONFIG_DIR"] = str(target)
+            self.assertEqual(Path(settings_path()), target / "settings.json")
+            os.environ["SDSLOCALSCRIBE_CONFIG_DIR"] = "relative"
+            with self.assertRaises(ValueError):
+                settings_path()
+
     def test_legacy_settings_and_invalid_profile_containers(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "settings.json")
