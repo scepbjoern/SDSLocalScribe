@@ -1,0 +1,274 @@
+"""Exercise the manual export offscreen with synthetic edits and a fake clipboard."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit
+from qfluentwidgets import MessageBox
+
+from cohere_asr.transcript import SubtitleLine, Transcript
+from cohere_gui.gemini_dialog import GeminiDialog
+from cohere_gui.i18n import UI_LANGUAGES, set_language, tr
+from cohere_gui.main_window import MainWindow
+from cohere_gui.profile_bar import ProfileNameDialog
+from cohere_gui.settings import AppSettings, LanguageProfile, load_prompts, save_settings
+from cohere_gui.widgets import select_by_data
+
+APP = QApplication.instance() or QApplication([])
+
+
+class ManualExportTest(unittest.TestCase):
+    def setUp(self):
+        set_language("en")
+        self.addCleanup(set_language, "en")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.settings = str(self.root / "settings.json")
+        self.store = self.root / "prompt-templates.json"
+        self.source = str(self.root / "sample.mkv")
+        self.result = Transcript(self.source, "de", 8, [SubtitleLine(2, 4, "one"), SubtitleLine(5, 7, "two")],
+                                 audio_track=3, profile_name="Übung")
+        self.clipboard = self.guard("cohere_gui.gemini_dialog.QApplication.clipboard")
+        self.browser = self.guard("webbrowser.open")
+        self.urls = self.guard("PySide6.QtGui.QDesktopServices.openUrl")
+        self.network = self.guard("socket.socket.connect")
+        self.picker = self.guard("cohere_gui.gemini_dialog.QFileDialog.getSaveFileName")
+        self.picker.return_value = ("", "")
+        self.window = MainWindow(AppSettings(profiles={"Other": LanguageProfile()}), self.settings)
+        self.addCleanup(self.window.close)
+        self.page = self.window.results_page
+        self.page.add_transcript(self.result)
+        self.window.show()
+        self.window.navigationInterface.expand(useAni=False)
+        self.window.switchTo(self.page)
+        QTest.qWait(300)
+
+    def guard(self, method):
+        guard = patch(method)
+        self.addCleanup(guard.stop)
+        return guard.start()
+
+    def tearDown(self):
+        self.network.assert_not_called()
+        self.browser.assert_not_called()
+        self.urls.assert_not_called()
+        self.clipboard.assert_not_called()
+        self.assertIsNone(self.page.player._player)
+
+    def open_dialog(self):
+        opened = []
+        with patch.object(GeminiDialog, "exec", lambda dialog: opened.append(dialog)):
+            self.page.gemini.click()
+        return opened[0]
+
+    def edit(self, column, value):
+        table = self.page.table
+        item = table.item(0, column)
+        table.setCurrentItem(item)
+        table.editItem(item)
+        editor = table.indexWidget(table.currentIndex())
+        self.assertIsInstance(editor, QLineEdit)
+        editor.setText(value)
+
+    def test_live_edits_track_version_profile_and_utf8(self):
+        page = self.page
+        page.name_template = "{profile}_T{track}_v{version}"
+        page.table.item(0, 2).setText("old")
+        current = Transcript(self.source, "de", 8, [SubtitleLine(2, 4, "first"), SubtitleLine(5, 7, "second")],
+                             audio_track=3, profile_name="Übung")
+        page.add_transcript(current)
+        page.add_transcript(Transcript(self.source, "de", 4, [SubtitleLine(0, 1, "other")]))
+        select_by_data(page.file_choice, current.key)
+        self.window.profile_bar.choice.setCurrentIndex(0)
+        self.assertEqual(self.window.settings.active_profile, "Other")
+        page.table.item(1, 2).setText("  ")
+        page.table.item(0, 0).setText("0:02.125")
+        self.edit(2, "Grüsse ÄÖÜ")
+        self.assertTrue(self.open_dialog().preview.toPlainText().endswith("\nGrüsse ÄÖÜ\n"))
+        self.edit(1, "0:03.75")
+        dialog = self.open_dialog()
+        self.assertEqual(Path(dialog.suggested_path), self.root / "Übung_T3_v2_gemini.txt")
+        dialog.prompt.setPlainText("Überblick")
+        dialog.timestamps.click()
+        expected = "## Prompt\nÜberblick\n\n## Transcript\n[0:00:02.125 – 0:00:03.750] Grüsse ÄÖÜ\n"
+        self.assertTrue(dialog.preview.toPlainText() == expected)
+        page.file_choice.setCurrentIndex(0)
+        self.picker.return_value = (str(self.root / "chosen"), "")
+        dialog.save.click()
+        self.assertTrue((self.root / "chosen.txt").read_bytes() == expected.encode("utf-8"))
+        self.assertFalse(self.store.exists())
+        self.assertFalse((self.root / "Übung_T3_v2.txt").exists())
+
+    def test_results_arriving_inside_dialog_do_not_replace_selection(self):
+        observed = []
+
+        def arrive(dialog):
+            self.page.add_transcript(Transcript(self.source, "de", 1, [], 3))
+            self.page.add_transcript(Transcript(self.source, "de", 1, [], 2))
+            observed.append(self.page.file_choice.currentData())
+            observed.append(self.page.transcripts[self.result.key] is self.result)
+
+        with patch.object(GeminiDialog, "exec", arrive):
+            self.page.gemini.click()
+        self.assertEqual(observed, [self.result.key, True])
+        self.assertEqual(len(self.page.transcripts), 3)
+
+    def test_no_transfers_or_automatic_copy(self):
+        dialog = self.open_dialog()
+        dialog.prompt.setPlainText(" ")
+        self.assertFalse(any(b.isEnabled() for b in (dialog.save_as, dialog.save, dialog.copy)))
+        dialog.prompt.setPlainText("Test")
+        dialog.timestamps.click()
+        self.picker.assert_not_called()
+        self.clipboard.assert_not_called()
+        dialog.copy.click()
+        self.assertEqual(self.clipboard.call_count, 1)
+        self.assertTrue(self.clipboard.return_value.setText.call_args.args == (dialog.preview.toPlainText(),))
+        self.clipboard.reset_mock()
+        dialog.save.click()
+        self.picker.assert_called_once()
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_replace_denied_changed_and_accepted(self):
+        target = self.root / "chosen.txt"
+        target.write_bytes(b"keep")
+        self.picker.return_value = (str(target), "")
+        with patch.object(self.window, "_may_replace", return_value=False) as confirm:
+            dialog = self.open_dialog()
+            dialog.save.click()
+            confirm.assert_called_once_with([str(target)])
+            self.assertEqual(target.read_bytes(), b"keep")
+
+            def change(paths):
+                previous = target.stat()
+                target.write_bytes(b"edit")
+                os.utime(target, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+                return True
+
+            confirm.side_effect = change
+            dialog.save.click()
+            self.assertEqual(dialog.status.text(), tr("names.changed"))
+            self.assertEqual(target.read_bytes(), b"edit")
+            confirm.side_effect = None
+            confirm.return_value = True
+            dialog.save.click()
+            self.assertTrue(target.read_text("utf-8") == dialog.preview.toPlainText())
+
+    def test_missing_empty_and_invalid_names(self):
+        window = MainWindow(AppSettings(), self.settings)
+        self.assertFalse(window.results_page.gemini.isEnabled())
+        window.close()
+        with patch.object(self.window, "_notify_error") as error, patch.object(GeminiDialog, "exec") as opening:
+            for template in ("{bad}", "x" * 248):
+                self.page.name_template = template
+                self.page.gemini.click()
+            self.assertEqual(error.call_count, 2)
+            self.page.name_template = None
+            self.result.lines.clear()
+            self.page.gemini.click()
+            error.assert_called_with(tr("gemini.empty"))
+            opening.assert_not_called()
+
+    def test_templates_are_explicit_prompt_only_and_independent_of_settings(self):
+        dialog = self.open_dialog()
+        dialog.prompt.setPlainText("Übersicht\nÖffnen")
+        with patch.object(dialog, "_ask_name", return_value="Kürze"):
+            dialog.save_as.click()
+        save_settings(AppSettings(), self.settings)
+        self.assertTrue(json.loads(self.store.read_text("utf-8")) == {"Kürze": "Übersicht\nÖffnen"})
+        new = self.open_dialog()
+        new.choice.setCurrentIndex(0)
+        self.assertTrue(new.prompt.toPlainText() == "Übersicht\nÖffnen")
+        new.prompt.setPlainText("Änderung")
+        with patch.object(new, "_ask_name", return_value="Neu"):
+            new.rename.click()
+        self.assertTrue(load_prompts(self.settings) == {"Neu": "Übersicht\nÖffnen"})
+        with patch.object(new, "_confirm", return_value=False):
+            new.update_prompt.click()
+            new.delete.click()
+        self.assertTrue(load_prompts(self.settings) == {"Neu": "Übersicht\nÖffnen"})
+        with patch.object(new, "_confirm", return_value=True):
+            new.update_prompt.click()
+            self.assertTrue(load_prompts(self.settings) == {"Neu": "Änderung"})
+            new.delete.click()
+        self.assertFalse(load_prompts(self.settings))
+        self.assertFalse(new.delete.isEnabled())
+
+    def test_broken_templates_and_failed_writes(self):
+        dialog = self.open_dialog()
+        with patch.object(dialog, "_ask_name", return_value="Test"), \
+                patch("cohere_gui.gemini_dialog.save_prompts", side_effect=OSError):
+            dialog.save_as.click()
+        self.assertEqual(dialog.status.text(), tr("gemini.write_error"))
+        self.assertFalse(dialog.prompts)
+        self.store.write_bytes(b"{")
+        damaged = self.open_dialog()
+        self.assertIsNone(damaged.prompts)
+        self.assertTrue(damaged.save.isEnabled())
+        self.assertEqual(self.store.read_bytes(), b"{")
+
+    def test_nested_template_and_replacement_dialogs(self):
+        path = self.root / "existing.txt"
+        path.write_bytes(b"keep")
+        self.picker.return_value = (str(path), "")
+        shown = []
+
+        def automate(kind, action):
+            original = kind.exec
+
+            def interact(box):
+                shown.append(kind)
+                QTimer.singleShot(250, lambda: action(box))
+                return original(box)
+
+            return patch.object(kind, "exec", interact)
+
+        def name_template(box):
+            box.name.setText("Übung")
+            box.yesButton.click()
+
+        def prepare(dialog):
+            dialog.save_as.click()
+            dialog.save.click()
+            dialog.cancelButton.click()
+
+        with automate(GeminiDialog, prepare), automate(ProfileNameDialog, name_template), \
+                automate(MessageBox, lambda box: box.cancelButton.click()):
+            self.page.gemini.click()
+        self.assertEqual(shown, [GeminiDialog, ProfileNameDialog, MessageBox])
+        self.assertEqual(list(load_prompts(self.settings)), ["Übung"])
+        self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_offscreen_modal_layout_and_cancel(self):
+        page = self.page
+        self.assertEqual((self.window.width(), self.window.height()), (1100, 820))
+        self.assertEqual((page.horizontalScrollBar().maximum(), page.verticalScrollBar().maximum()), (0, 0))
+        self.assertTrue(page.gemini.isVisible())
+        self.assertTrue(self.window.rect().contains(page.gemini.mapTo(self.window, page.gemini.rect().bottomRight())))
+        for language in UI_LANGUAGES:
+            set_language(language)
+            dialog = GeminiDialog(self.window, self.result, "test.txt", self.settings, self.window._may_replace)
+            fits = []
+
+            def check():
+                for widget in (dialog.choice, dialog.delete, dialog.prompt, dialog.timestamps, dialog.preview,
+                               dialog.save, dialog.copy, dialog.cancelButton):
+                    fits.append(widget.isVisible() and all(self.window.rect().contains(widget.mapTo(self.window, p))
+                                                           for p in (widget.rect().topLeft(), widget.rect().bottomRight())))
+                dialog.cancelButton.click()
+
+            QTimer.singleShot(250, check)
+            self.assertFalse(dialog.exec())
+            self.assertTrue(fits and all(fits))
+            dialog.deleteLater()
+        self.picker.assert_not_called()
+        self.assertFalse(list(self.root.iterdir()))

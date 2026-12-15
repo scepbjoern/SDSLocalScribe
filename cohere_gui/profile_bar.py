@@ -15,20 +15,22 @@ from .settings import AppSettings, LanguageProfile, profile_key
 class ProfileChoice(ComboBox):
     """Keep the full name in the menu and fit the button to the available space."""
 
+    fallback = "profile.manual"
+
     def setText(self, text):
         label = self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, max(0, self.width() - 44))
         QPushButton.setText(self, label.replace("&", "&&"))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.setText(self.currentData() or tr("profile.manual"))
+        self.setText(self.currentData() or tr(self.fallback))
 
 
 class ProfileNameDialog(MessageBoxBase):
-    def __init__(self, parent, names, previous=""):
+    def __init__(self, parent, names, previous="", *, label="profile.name"):
         super().__init__(parent)
         self.reserved = {profile_key(name) for name in names if name != previous}
-        self.viewLayout.addWidget(BodyLabel(tr("profile.name")))
+        self.viewLayout.addWidget(BodyLabel(tr(label)))
         self.name = LineEdit()
         self.name.setMinimumWidth(360)
         self.name.setText(previous)

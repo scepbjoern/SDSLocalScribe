@@ -151,9 +151,34 @@ def load_name_template(settings_file: str) -> Optional[str]:
 
 
 def save_name_template(settings_file: str, template: Optional[str]) -> None:
-    path = Path(settings_file).with_name("export-names.json")
+    _save_json(Path(settings_file).with_name("export-names.json"), {"template": template})
+
+
+def load_prompts(settings_file: str) -> Dict[str, str]:
+    """Keep damaged stores intact instead of silently replacing them on the next save."""
+    try:
+        data = json.loads(Path(settings_file).with_name("prompt-templates.json").read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Invalid prompt templates")
+    keys = set()
+    for name, prompt in data.items():
+        key = profile_key(name)
+        if not key or key in keys or name != name.strip() or not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Invalid prompt template")
+        prompt.encode("utf-8")
+        keys.add(key)
+    return data
+
+
+def save_prompts(settings_file: str, prompts: Dict[str, str]) -> None:
+    _save_json(Path(settings_file).with_name("prompt-templates.json"), prompts)
+
+
+def _save_json(path: Path, values: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = json.dumps({"template": template}, ensure_ascii=False).encode("utf-8")
+    data = json.dumps(values, ensure_ascii=False).encode("utf-8")
     target = QSaveFile(str(path))
     if not target.open(QIODevice.OpenModeFlag.WriteOnly) or target.write(data) != len(data) or not target.commit():
         raise OSError(target.errorString())

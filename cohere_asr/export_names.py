@@ -91,6 +91,19 @@ def _check_windows_path(folder: str, name: str) -> None:
         raise InvalidExportName("path_length")
 
 
+def check_export_stem(folder: str, name: str) -> None:
+    """Validate a user-chosen base name before adding a four-unit extension."""
+    _check_name(name)
+    _check_length(folder, name)
+
+
+def _check_length(folder: str, name: str) -> None:
+    if _utf16_units(name) > 255 - 4:
+        raise InvalidExportName("length")
+    if os.name == "nt":
+        _check_windows_path(folder, name)
+
+
 def _allocate(candidates: Iterable[Tuple[str, str]], output_dir: Optional[str]) -> List[str]:
     taken = set()
     bases = []
@@ -104,10 +117,7 @@ def _allocate(candidates: Iterable[Tuple[str, str]], output_dir: Optional[str]) 
         while (directory, os.path.normcase(name)) in taken:
             name, number = f"{stem} ({number})", number + 1
         # Each supported extension takes four UTF-16 units including the dot.
-        if _utf16_units(name) > 255 - 4:
-            raise InvalidExportName("length")
-        if os.name == "nt":
-            _check_windows_path(folder, name)
+        _check_length(folder, name)
         taken.add((directory, os.path.normcase(name)))
         bases.append(os.path.join(folder, name))
     return bases

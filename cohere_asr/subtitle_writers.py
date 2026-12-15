@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from html import escape
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-from .export_names import InvalidExportName, export_base_paths, unique_base_paths
+from .export_names import InvalidExportName, check_export_stem, export_base_paths, unique_base_paths
 from .timecode import split_time
 from .transcript import SubtitleLine, Transcript
 
@@ -32,13 +32,17 @@ class TargetState:
 
 
 @dataclass(frozen=True)
-class PlannedFile:
-    transcript: Transcript
+class PlannedTarget:
     path: str
-    subtitle_format: str
     # File identity and revision at the time of the overwrite prompt.
     expected: TargetState
     digest: Optional[bytes] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class PlannedFile(PlannedTarget):
+    transcript: Transcript
+    subtitle_format: str
 
 
 ExportPlan = List[PlannedFile]
@@ -67,11 +71,27 @@ def _content_digest(path: str) -> bytes:
     return digest.digest()
 
 
-def _check_unchanged(item: PlannedFile) -> None:
+def _check_unchanged(item: PlannedTarget) -> None:
     if _target_state(item.path) != item.expected:
         raise InvalidExportName("changed")
     if item.expected.identity is not None and _content_digest(item.path) != item.digest:
         raise InvalidExportName("changed")
+
+
+def plan_text_file(path: str) -> PlannedTarget:
+    """Freeze the chosen TXT destination before asking for replacement consent."""
+    path = os.path.abspath(path)
+    if not path.lower().endswith(".txt"):
+        path += ".txt"
+    check_export_stem(os.path.dirname(path), os.path.basename(path)[:-4])
+    state = _target_state(path)
+    digest = _content_digest(path) if state.identity is not None else None
+    return PlannedTarget(path, state, digest)
+
+
+def write_text_file(target: PlannedTarget, text: str) -> None:
+    _check_unchanged(target)
+    _write_file(target, text, "utf-8")
 
 
 def write_subtitles(transcripts: List[Transcript], options: ExportOptions,
@@ -119,7 +139,7 @@ def plan_subtitles(transcripts: List[Transcript], options: ExportOptions,
                     raise InvalidExportName("alias")
                 identities.add(state.identity)
             digest = _content_digest(path) if not preview and state.identity is not None else None
-            plan.append(PlannedFile(transcript, path, subtitle_format, state, digest))
+            plan.append(PlannedFile(path, state, digest, transcript, subtitle_format))
     return plan
 
 
@@ -129,7 +149,7 @@ def _without_empty_lines(transcript: Transcript) -> Transcript:
     return replace(transcript, lines=kept)
 
 
-def _write_file(item: PlannedFile, text: str, encoding: str) -> None:
+def _write_file(item: PlannedTarget, text: str, encoding: str) -> None:
     # Written beside the target first, so a failed write (a full disk) leaves the old file whole.
     handle, partial_path = tempfile.mkstemp(dir=os.path.dirname(item.path), prefix="")
     try:

@@ -103,6 +103,7 @@ class ReviewTable(TableWidget):
 
 class ResultsPage(Page):
     export_requested = Signal(list)  # the Transcripts to export
+    gemini_requested = Signal(object)
     invalid_time = Signal(str)  # the text that was not a time
 
     def __init__(self, parent=None):
@@ -110,6 +111,7 @@ class ResultsPage(Page):
         self.transcripts: Dict[ResultKey, Transcript] = {}
         self.name_template = None
         self._edited = set()
+        self._preparing_text = False
         self._build_editor_card()
         self._build_export_card()
         self._show_selected()
@@ -180,6 +182,9 @@ class ResultsPage(Page):
         actions.addWidget(self.export_current)
         actions.addWidget(self.export_all)
         actions.addStretch(1)
+        self.gemini = PushButton(tr("gemini.action"))
+        self.gemini.clicked.connect(self._request_gemini)
+        actions.addWidget(self.gemini)
         self.file_names = PushButton(tr("names.title"))
         actions.addWidget(self.file_names)
         rows.addLayout(actions)
@@ -187,7 +192,8 @@ class ResultsPage(Page):
     # --- transcripts ------------------------------------------------------------------------------
 
     def add_transcript(self, transcript: Transcript) -> None:
-        reviewing = self.table.is_editing() or self.player.has_preview() or self.file_choice.menu_is_open()
+        reviewing = (self._preparing_text or self.table.is_editing() or self.player.has_preview()
+                     or self.file_choice.menu_is_open())
         current = self.file_choice.currentData()
         # A repeat may refresh an untouched result. Never replace corrections or
         # move a live editor or player to a different set of lines.
@@ -255,6 +261,17 @@ class ResultsPage(Page):
         if current is not None:
             self.export_requested.emit(self.all_transcripts() if all_results else [current])
 
+    def _request_gemini(self) -> None:
+        self.table.commit_current_edit()
+        current = self._selected()
+        if current is not None:
+            # Background results can arrive inside the modal dialog's event loop.
+            self._preparing_text = True
+            try:
+                self.gemini_requested.emit(current)
+            finally:
+                self._preparing_text = False
+
     def _shown_lines(self) -> List[SubtitleLine]:
         return self._selected().lines
 
@@ -267,6 +284,7 @@ class ResultsPage(Page):
         self.empty_label.setVisible(not has_result)
         self.export_current.setEnabled(has_result)
         self.export_all.setEnabled(has_result)
+        self.gemini.setEnabled(has_result)
         if has_result:
             self._fill_table(self._shown_lines())
 

@@ -14,7 +14,7 @@ from qfluentwidgets import (FluentIcon, FluentWindow, InfoBar, InfoBarPosition, 
                             PlainTextEdit)
 
 from cohere_asr.model_files import local_model_dir
-from cohere_asr.export_names import InvalidExportName
+from cohere_asr.export_names import InvalidExportName, check_export_stem
 from cohere_asr.subtitle_writers import plan_subtitles, replacements, write_planned
 from cohere_asr.transcriber import CohereTranscriber, LoadOptions
 from cohere_asr.request import TranscriptionRequest
@@ -22,6 +22,7 @@ from cohere_asr.transcript import Transcript
 
 from .app_icon import app_icon
 from .export_dialog import ExportNameDialog
+from .gemini_dialog import GeminiDialog
 from .i18n import tr
 from .model_page import ModelPage
 from .model_session import ModelSession
@@ -91,6 +92,7 @@ class MainWindow(FluentWindow):
         self.transcribe_page.start_requested.connect(self.start_transcription)
         self.transcribe_page.cancel_requested.connect(self.cancel_transcription)
         self.results_page.export_requested.connect(self.export)
+        self.results_page.gemini_requested.connect(self._prepare_gemini)
         self.results_page.file_names.clicked.connect(self._configure_names)
         self.results_page.invalid_time.connect(lambda text: self._notify_error(tr("results.bad_time", value=text)))
 
@@ -253,6 +255,28 @@ class MainWindow(FluentWindow):
         self.transcribe_page.show_current_file(tr("transcribe.cancelled"))
 
     # --- export -----------------------------------------------------------------------------------
+
+    def _prepare_gemini(self, result: Transcript) -> None:
+        page = self.results_page
+        if not any(line.text.strip() for line in result.lines):
+            self._notify_error(tr("gemini.empty"))
+            return
+        try:
+            folder = page.output_dir.folder() or os.path.dirname(os.path.abspath(result.source_path))
+            stem = page.suggested_basename(result) + "_gemini"
+            check_export_stem(folder, stem)
+        except InvalidExportName as error:
+            self._notify_error(tr(f"names.{error}"), title=tr("names.title"))
+            return
+        except OSError:
+            self._notify_error(tr("names.inaccessible"))
+            return
+        path = os.path.join(folder, stem + ".txt")
+        dialog = GeminiDialog(self, result, path, self.settings_file, self._may_replace)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _configure_names(self) -> None:
         page = self.results_page
