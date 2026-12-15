@@ -13,8 +13,9 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import QThread, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import Qt, QThread, Signal  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLineEdit  # noqa: E402
 
 import CohereTranscribeGUI as gui  # noqa: E402
 import cohere_gui.model_session as model_session  # noqa: E402
@@ -801,6 +802,121 @@ class AudioTrackTest(WindowTestCase):
 
 
 class ResultsChoiceTest(WindowTestCase):
+    def show_results(self):
+        page = self.window.results_page
+        self.window.show()
+        self.window.navigationInterface.expand(useAni=False)
+        self.window.switchTo(page)
+        self.assertTrue(wait_until(lambda: page.isVisible() and page.y() == 0))
+        page.output_dir.set_folder(self.folder.name)
+        return page
+
+    def open_menu(self, page):
+        QTest.mouseClick(page.file_choice, Qt.MouseButton.LeftButton)
+        menu = page.file_choice.dropMenu
+        self.assertIsNotNone(menu)
+        self.assertTrue(wait_until(menu.isVisible))
+        return menu.view
+
+    def click_result(self, page, view, row, expected):
+        self.assertTrue(view.isVisible())
+        pos = view.visualItemRect(view.item(row)).center()
+        self.assertTrue(view.viewport().rect().contains(pos))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        APP.processEvents()
+        self.assertEqual(page.file_choice.currentData(), expected.key)
+        self.assertIs(page.player.transcript, expected)
+        self.assertEqual(page.table.item(0, 2).text(), expected.lines[0].text)
+
+    def begin_edit(self, page, text):
+        table = page.table
+        pos = table.visualItemRect(table.item(0, 2)).center()
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        editor = table.indexWidget(table.currentIndex())
+        self.assertIsInstance(editor, QLineEdit)
+        editor.setText(text)
+
+    def edit_and_export(self, page, result, text, filename):
+        self.begin_edit(page, text)
+        QTest.mouseClick(page.export_current, Qt.MouseButton.LeftButton)
+        APP.processEvents()
+        self.assertEqual(result.lines[0].text, text)
+        self.assertEqual(page.table.item(0, 2).text(), text)
+        self.assertIn(text, Path(self.folder.name, filename).read_text("utf-8"))
+
+    def test_open_menu_keeps_original_key_when_another_file_changes_its_label(self):
+        page = self.show_results()
+        original = Transcript("one/talk.mkv", "en", 1, [SubtitleLine(0, 1, "Original")], 2)
+        current = Transcript("intro.mkv", "en", 1, [SubtitleLine(0, 1, "Intro")])
+        incoming = Transcript("two/talk.mkv", "en", 1, [SubtitleLine(0, 1, "Other")], 2)
+        page.add_transcript(original)
+        page.add_transcript(current)
+        view = self.open_menu(page)
+        label = view.item(0).text()
+        page.add_transcript(incoming)
+        self.assertEqual(page.file_choice.currentData(), current.key)
+        self.assertNotEqual(page.file_choice.itemText(0), label)
+        self.click_result(page, view, 0, original)
+        self.edit_and_export(page, original, "First correction", "talk_track-2.srt")
+        self.assertEqual(incoming.lines[0].text, "Other")
+        self.assertEqual(current.lines[0].text, "Intro")
+        self.assertEqual(len(list(Path(self.folder.name).glob("*.srt"))), 1)
+
+    def test_version_like_filename_and_actual_version_are_independent_menu_actions(self):
+        page = self.show_results()
+        original = Transcript("talk.mkv", "en", 1, [SubtitleLine(0, 1, "Original")])
+        named = Transcript("Version 2 · talk.mkv", "en", 1, [SubtitleLine(0, 1, "Named")])
+        latest = Transcript("talk.mkv", "en", 1, [SubtitleLine(0, 1, "Latest")])
+        page.add_transcript(original)
+        page.table.item(0, 2).setText("Keep me")
+        page.add_transcript(named)
+        page.add_transcript(latest)
+        self.assertEqual(latest.version, 2)
+        view = self.open_menu(page)
+        self.assertNotEqual(view.item(1).text(), view.item(2).text())
+        self.click_result(page, view, 1, named)
+        self.edit_and_export(page, named, "File edit", "Version 2 · talk.srt")
+        self.click_result(page, self.open_menu(page), 2, latest)
+        self.edit_and_export(page, latest, "Version edit", "talk_v2.srt")
+        self.assertEqual(original.lines[0].text, "Keep me")
+        self.assertEqual(named.lines[0].text, "File edit")
+        self.assertFalse(Path(self.folder.name, "talk.srt").exists())
+
+    def test_localized_elided_menu_uses_the_clicked_key(self):
+        set_language("zh_TW")
+        page = self.show_results()
+        directory = "a" * 100
+        first, second = [Transcript(f"{directory}/{part}/talk.mkv", "en", 1,
+                                    [SubtitleLine(0, 1, part)], 3) for part in ("one", "two")]
+        page.add_transcript(first)
+        page.add_transcript(second)
+        view = self.open_menu(page)
+        self.assertNotEqual(view.item(0).text(), view.item(1).text())
+        self.assertIn(tr("transcribe.track", number=3), view.item(1).text())
+        self.click_result(page, view, 0, first)
+        self.edit_and_export(page, first, "Correction", "talk_track-3.srt")
+        self.assertEqual(second.lines[0].text, "two")
+
+    def test_switch_commits_open_editor_before_changing_the_result(self):
+        page = self.show_results()
+        first, second = [Transcript("talk.mkv", "en", 1, [SubtitleLine(0, 1, str(n))], n) for n in (2, 3)]
+        page.add_transcript(first)
+        page.add_transcript(second)
+        self.begin_edit(page, "Track three correction")
+        view = self.open_menu(page)
+        # A stale label can even resolve to another valid index. Only the action's key counts.
+        with mock.patch.object(page.file_choice, "findText", return_value=1):
+            self.click_result(page, view, 0, first)
+        self.assertEqual(second.lines[0].text, "Track three correction")
+        self.assertEqual(first.lines[0].text, "2")
+        page.file_choice.setCurrentIndex(-1)
+        self.assertEqual(page.file_choice.currentData(), first.key)
+        self.begin_edit(page, "Track two correction")
+        QTest.mouseClick(page.export_all, Qt.MouseButton.LeftButton)
+        for n, value in ((2, "Track two correction"), (3, "Track three correction")):
+            self.assertIn(value, Path(self.folder.name, f"talk_track-{n}.srt").read_text("utf-8"))
+
     def test_review_and_export_fit_with_navigation_open(self):
         page = self.window.results_page
         self.window.show()

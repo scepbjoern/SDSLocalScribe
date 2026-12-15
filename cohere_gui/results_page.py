@@ -26,6 +26,31 @@ ENCODING_LABELS = {"utf-8": "results.encoding.utf8", "utf-8-sig": "results.encod
 START_COLUMN, END_COLUMN, TEXT_COLUMN, PLAY_COLUMN = range(4)
 
 
+class ResultChoice(ComboBox):
+    """Keep each popup action bound to its result even if the list changes."""
+    about_to_change = Signal()
+
+    def _showComboMenu(self):
+        super()._showComboMenu()
+        if self.dropMenu is not None:
+            for index, action in enumerate(self.dropMenu.actions()):
+                key = self.itemData(index)
+                action.triggered.connect(lambda checked=False, key=key: select_by_data(self, key))
+
+    def _onItemClicked(self, index):
+        # Ignore Fluent's second callback. It derives an index from the old
+        # display text, which can now refer to another item or no item at all.
+        pass
+
+    def setCurrentIndex(self, index):
+        if 0 <= index < self.count() and index != self.currentIndex():
+            self.about_to_change.emit()
+            super().setCurrentIndex(index)
+
+    def menu_is_open(self):
+        return self.dropMenu is not None and self.dropMenu.isVisible()
+
+
 class ReviewTable(TableWidget):
     """Paint playback separately so model changes never reset a live cell editor."""
     play_row = Signal(int)
@@ -57,6 +82,8 @@ class ReviewTable(TableWidget):
             self.scrollToItem(self.item(self.active_row, TEXT_COLUMN))
 
     def commit_current_edit(self):
+        if not self.is_editing():
+            return
         editor = self.indexWidget(self.currentIndex())
         if editor is not None:
             self.commitData(editor)
@@ -89,7 +116,7 @@ class ResultsPage(Page):
 
     def _build_editor_card(self) -> None:
         rows = self.add_card()
-        self.file_choice = ComboBox()
+        self.file_choice = ResultChoice()
         self.file_choice.setMinimumWidth(360)
         self.file_choice.setMaximumWidth(540)
         self.file_choice.currentIndexChanged.connect(self._show_selected)
@@ -101,6 +128,7 @@ class ResultsPage(Page):
         self.player.position_changed.connect(self._highlight_position)
         rows.addWidget(self.player)
         self.table = ReviewTable()
+        self.file_choice.about_to_change.connect(self.table.commit_current_edit)
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels([tr("results.col.start"), tr("results.col.end"),
                                               tr("results.col.text"), tr("player.play")])
@@ -145,8 +173,8 @@ class ResultsPage(Page):
         actions = QHBoxLayout()
         self.export_current = PrimaryPushButton(tr("results.export_current"))
         self.export_all = PushButton(tr("results.export_all"))
-        self.export_current.clicked.connect(lambda: self.export_requested.emit([self._selected()]))
-        self.export_all.clicked.connect(lambda: self.export_requested.emit(self.all_transcripts()))
+        self.export_current.clicked.connect(lambda: self._request_export(all_results=False))
+        self.export_all.clicked.connect(lambda: self._request_export(all_results=True))
         actions.addWidget(self.export_current)
         actions.addWidget(self.export_all)
         actions.addStretch(1)
@@ -155,7 +183,7 @@ class ResultsPage(Page):
     # --- transcripts ------------------------------------------------------------------------------
 
     def add_transcript(self, transcript: Transcript) -> None:
-        reviewing = self.table.is_editing() or self.player.has_preview()
+        reviewing = self.table.is_editing() or self.player.has_preview() or self.file_choice.menu_is_open()
         current = self.file_choice.currentData()
         # A repeat may refresh an untouched result. Never replace corrections or
         # move a live editor or player to a different set of lines.
@@ -189,11 +217,15 @@ class ResultsPage(Page):
             name = os.path.basename(path)
             label = tr("transcribe.track", number=track)
             if version > 1:
-                label += " · " + tr("results.version", number=version)
-            label += " · " + (path if uses[name] > 1 else name)
-            # The menu looks up items by text. Keep even elided paths distinct.
-            if metrics.horizontalAdvance(label) > 460:
-                label = f"#{index + 1} · " + metrics.elidedText(label, Qt.TextElideMode.ElideMiddle, 400)
+                label += f" ({tr('results.version', number=version)})"
+            # Keep the complete track/version prefix separate from arbitrary filenames.
+            source = path if uses[name] > 1 else name
+            label += " · "
+            if metrics.horizontalAdvance(label + source) > 460:
+                label = f"#{index + 1} · " + label
+                source = metrics.elidedText(source, Qt.TextElideMode.ElideMiddle,
+                                            max(0, 460 - metrics.horizontalAdvance(label)))
+            label += source
             if self.file_choice.itemText(index) != label:
                 self.file_choice.setItemText(index, label)
 
@@ -207,6 +239,12 @@ class ResultsPage(Page):
 
     def _selected(self):
         return self.transcripts.get(self.file_choice.currentData())
+
+    def _request_export(self, *, all_results: bool) -> None:
+        self.table.commit_current_edit()
+        current = self._selected()
+        if current is not None:
+            self.export_requested.emit(self.all_transcripts() if all_results else [current])
 
     def _shown_lines(self) -> List[SubtitleLine]:
         return self._selected().lines
