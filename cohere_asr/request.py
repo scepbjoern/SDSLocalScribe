@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Mapping, Optional
+from typing import List, Mapping, Optional, Sequence, Tuple, Union, cast
 
 from .chinese_script import ChineseScript
 from .voice_detection import VoiceDetection
@@ -24,7 +24,19 @@ class TranscriptionRequest:
     chinese_script: ChineseScript = ChineseScript.AS_IS
     line_style: LineStyle = LineStyle.SPEECH
     # Batch-only overrides, keyed by source path. Profiles contain no media paths.
-    audio_tracks: Mapping[str, int] = field(default_factory=dict, repr=False, hash=False)
+    audio_tracks: Mapping[str, Union[int, Sequence[int]]] = field(default_factory=dict, repr=False, hash=False)
 
     def __post_init__(self):
-        object.__setattr__(self, "audio_tracks", MappingProxyType(dict(self.audio_tracks)))
+        frozen = {}
+        for path, choice in self.audio_tracks.items():
+            numbers = (choice,) if isinstance(choice, int) else tuple(choice)
+            if not numbers or any(type(number) is not int or number < 1 for number in numbers):
+                raise ValueError("Select at least one audio track, numbered from 1.")
+            frozen[path] = tuple(sorted(set(numbers)))
+        object.__setattr__(self, "audio_tracks", MappingProxyType(frozen))
+
+    def jobs(self, paths: List[str]) -> List[Tuple[str, int]]:
+        """Event indices follow file order, then audio stream order."""
+        # __post_init__ also normalizes the original single-track API.
+        choices = cast(Mapping[str, Tuple[int, ...]], self.audio_tracks)
+        return [(path, track) for path in paths for track in choices.get(path, (1,))]

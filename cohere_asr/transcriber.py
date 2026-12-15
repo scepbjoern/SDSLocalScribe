@@ -50,12 +50,14 @@ class CohereTranscriber:
         self.model.eval()
 
     def transcribe_files(self, paths: List[str], request: TranscriptionRequest, events: TranscriptionEvents) -> None:
-        """Transcribe every file, reporting each result through `events`; raises Cancelled when asked to stop."""
+        """Report one result per selected track through events, using a single model."""
         run_batch = partial(self._transcribe_batch_and_release, request=request)
         SharedBatches(run_batch, request, events, PIECES_PER_BATCH).run(paths)
 
     def transcribe(self, path: str, request: TranscriptionRequest) -> Transcript:
-        """One file, with any failure raised."""
+        """One track, with any failure raised."""
+        if len(request.jobs([path])) != 1:
+            raise ValueError("Use transcribe_files for multiple audio tracks.")
         result = _OneFileResult()
         self.transcribe_files([path], request, result)
         return result.transcript()

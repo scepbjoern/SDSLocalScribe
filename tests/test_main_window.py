@@ -21,7 +21,7 @@ import cohere_gui.model_session as model_session  # noqa: E402
 from cohere_asr.model_ids import COHERE_MODEL_NAMES  # noqa: E402
 from cohere_asr.progress import Stage  # noqa: E402
 from cohere_asr.shared_batches import Cancelled  # noqa: E402
-from cohere_asr.subtitle_writers import WORD_TIMED_RENDERERS  # noqa: E402
+from cohere_asr.subtitle_writers import SUBTITLE_FORMATS, WORD_TIMED_RENDERERS  # noqa: E402
 from cohere_asr.audio import SAMPLING_RATE  # noqa: E402
 from cohere_asr.transcriber import CohereTranscriber  # noqa: E402
 from cohere_asr.transcript import PieceTranscript, SubtitleLine, Transcript  # noqa: E402
@@ -199,8 +199,8 @@ class LifecycleTest(WindowTestCase):
         self.press_start()
         self.assertTrue(wait_until(lambda: not self.window.transcribe_page.running and self.window.results_page.transcripts))
         log_lines = self.window.transcribe_page.log.toPlainText().splitlines()
-        self.assertEqual(log_lines[0], "Done: talk.wav (1 s of audio, 1 lines)")
-        self.assertRegex(log_lines[-1], r"^1 files done, 0 failed\. Took \d+ s in all\.$")
+        self.assertEqual(log_lines[0], "Done: Track 1 · talk.wav (1 s of audio, 1 lines)")
+        self.assertRegex(log_lines[-1], r"^Tracks completed: 1\. Failed: 0\. Total time: \d+ s\.$")
 
     def test_cancel_while_loading_starts_no_batch(self):
         self.press_start()
@@ -514,7 +514,8 @@ class StartFixesTheBatchTest(WindowTestCase):
         self.window.transcribe_page.file_list.clear()
         self.window.transcribe_page.add_paths([os.path.join(self.folder.name, "later.wav")])
         self.assertTrue(wait_until(lambda: self.window.results_page.transcripts))
-        self.assertEqual([os.path.basename(path) for path in self.window.results_page.transcripts], ["talk.wav"])
+        self.assertEqual([os.path.basename(t.source_path) for t in self.window.results_page.all_transcripts()],
+                         ["talk.wav"])
 
     def test_a_dropped_folder_adds_its_media_files(self):
         media = os.path.join(self.folder.name, "media")
@@ -558,16 +559,19 @@ class AudioTrackTest(WindowTestCase):
         make_video(path, count)
         return str(path)
 
-    def choose(self, row, number):
+    def choose(self, row, *numbers):
         self.page.file_list.setCurrentRow(row)
 
         def select(dialog):
-            dialog.tracks.setCurrentRow(number - 1)
+            for number, box in dialog.boxes.items():
+                if box.isChecked() != (number in numbers):
+                    box.click()
+            self.assertTrue(dialog.yesButton.isEnabled())
             return True
 
         with mock.patch.object(AudioTrackDialog, "exec", select):
             self.page.track_button.click()
-        self.assertEqual(self.page.file_list.item(row).track, number)
+        self.assertEqual(self.page.file_list.item(row).tracks, numbers)
 
     def test_selections_follow_entries_and_stay_out_of_profiles(self):
         self.choose(0, 2)
@@ -577,10 +581,10 @@ class AudioTrackTest(WindowTestCase):
             bar.save_button.click()
         self.page.language.setCurrentIndex(1)
         bar.revert_button.click()
-        self.assertEqual(self.page.request().audio_tracks, {self.first: 2, self.second: 3})
+        self.assertEqual(self.page.request().audio_tracks, {self.first: (2,), self.second: (3,)})
         self.page._remove_selected()
         self.page.add_paths([self.second])
-        self.assertEqual(self.page.request().audio_tracks, {self.first: 2})
+        self.assertEqual(self.page.request().audio_tracks, {self.first: (2,)})
         self.choose(0, 1)
         self.assertFalse(self.page.request().audio_tracks)
         self.choose(1, 2)
@@ -590,6 +594,108 @@ class AudioTrackTest(WindowTestCase):
         self.choose(0, 2)
         self.window.close()
         self.assertNotIn("talk.mkv", Path(self.window.settings_file).read_text("utf-8"))
+
+    def test_multiple_tracks_in_one_start_edit_and_export_independently(self):
+        self.window.show()
+        self.window.navigationInterface.expand(useAni=False)
+        APP.processEvents()
+        self.choose(0, 2, 3)
+        self.choose(1, 2)
+        self.assertIn("Track 2 + Track 3", self.page.file_list.item(0).text())
+        self.assertEqual(self.page.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(self.page.verticalScrollBar().maximum(), 0)
+        for widget in (self.page.track_button, self.page.start_button, self.page.log):
+            self.assertTrue(self.window.rect().contains(widget.mapTo(self.window, widget.rect().bottomRight())))
+        with mock.patch(__name__ + ".FakeTranscriber", ToneTranscriber):
+            self.press_start()
+            self.choose(0, 1)
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual(FakeLoadWorker.started_loads, 1)
+        self.assertEqual((self.window.finished_count, self.window.failed_count), (3, 0))
+        self.assertEqual(self.page.progress.value(), 1000)
+        self.assertIn("Track 3 · " + self.first, self.page.log.toPlainText())
+        page = self.window.results_page
+        self.assertTrue(wait_until(lambda: page.isVisible() and page.y() == 0))
+        self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(page.verticalScrollBar().maximum(), 0)
+        self.assertEqual(len(set(page.file_choice.itemText(i) for i in range(3))), 3)
+        two, three = page.transcripts[self.first, 2, 1], page.transcripts[self.first, 3, 1]
+        self.assertNotEqual(two.audio_digest, three.audio_digest)
+        self.assertEqual((two.lines[0].text, three.lines[0].text), ("440", "660"))
+        # The sine wave starts at zero. The first nonzero sample follows one sample later.
+        self.assertAlmostEqual(three.lines[0].start, 2.0, delta=1 / SAMPLING_RATE)
+        select_by_data(page.file_choice, three.key)
+        self.assertIs(page.player.transcript, three)
+        self.assertEqual(page.player.track.text(), "Track 3")
+        page.table.item(0, 2).setText("Third")
+        select_by_data(page.file_choice, two.key)
+        self.assertIs(page.player.transcript, two)
+        page.table.item(0, 2).setText("Second")
+        self.assertEqual(three.lines[0].text, "Third")
+        folder = Path(self.folder.name, "out")
+        page.output_dir.set_folder(str(folder))
+        for box in page.format_boxes.values():
+            box.setChecked(True)
+        page.export_all.click()
+        files = {p: p.read_bytes() for p in folder.iterdir()}
+        self.assertEqual(len(files), 3 * len(SUBTITLE_FORMATS))
+        for fmt in SUBTITLE_FORMATS:
+            self.assertIn(b"Third", files[folder / f"talk_track-3.{fmt}"])
+            self.assertIn(b"Second", files[folder / f"talk_track-2.{fmt}"])
+            self.assertIn(b"440", files[folder / f"talk_track-2 (2).{fmt}"])
+        page.table.item(0, 2).setText("Changed")
+        with mock.patch("cohere_gui.main_window.MessageBox") as confirm:
+            confirm.return_value.exec.return_value = False
+            page.export_current.click()
+            self.assertEqual(files, {p: p.read_bytes() for p in folder.iterdir()})
+            confirm.return_value.exec.return_value = True
+            page.export_current.click()
+            self.assertEqual(confirm.return_value.exec.call_count, 2)
+        self.assertEqual({p for p in files if p.read_bytes() != files[p]},
+                         {folder / f"talk_track-2.{fmt}" for fmt in SUBTITLE_FORMATS})
+        self.choose(0, 2)
+        with mock.patch("cohere_gui.main_window.local_model_dir"):
+            self.press_start()
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual(FakeLoadWorker.started_loads, 1)
+        self.assertEqual(len(page.transcripts), 4)
+        self.assertIs(page.transcripts[two.key], two)
+        self.assertEqual(two.lines[0].text, "Changed")
+        self.assertIs(page.transcripts[three.key], three)
+        latest = page.transcripts[self.first, 2, 2]
+        select_by_data(page.file_choice, latest.key)
+        self.assertIn("Version 2", page.file_choice.currentText())
+        page.export_current.click()
+        self.assertIn(b"440", (folder / "talk_track-2_v2.srt").read_bytes())
+        self.assertIn(b"Changed", (folder / "talk_track-2.srt").read_bytes())
+
+    def test_missing_and_empty_tracks_do_not_discard_siblings(self):
+        self.choose(0, 1, 2, 3)
+        self.choose(1, 2, 3)
+        make_video(self.first, empty_track=2)
+        make_video(self.second, 2)
+        with mock.patch(__name__ + ".FakeTranscriber", ToneTranscriber):
+            self.press_start()
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual((self.window.finished_count, self.window.failed_count), (3, 2))
+        self.assertEqual(set(self.window.results_page.transcripts),
+                         {(self.first, 1, 1), (self.first, 3, 1), (self.second, 2, 1)})
+        log = self.page.log.toPlainText()
+        self.assertIn("Track 2 · " + self.first + ": " + tr("transcribe.decode_failed", number=2), log)
+        self.assertIn("Track 3 · " + self.second + ": " + tr("transcribe.track_missing", number=3), log)
+
+    def test_time_correction_survives_a_rerun(self):
+        page = self.window.results_page
+        previous = Transcript(self.first, "en", 1, [SubtitleLine(0, 1, "Sample")], 2)
+        page.add_transcript(previous)
+        page.table.item(0, 0).setText("00:00.250")
+        for _ in range(2):
+            latest = Transcript(self.first, "en", 1, [SubtitleLine(0, 1, "Sample")], 2)
+            page.add_transcript(latest)
+        self.assertEqual(page.all_transcripts(), [previous, latest])
+        self.assertEqual(previous.lines[0].start, 0.25)
+        self.assertEqual(latest.lines[0].start, 0)
+        self.assertEqual(latest.version, 2)
 
     def test_dialog_shows_real_streams_and_start_fits_the_default_window(self):
         self.window.show()
@@ -601,15 +707,14 @@ class AudioTrackTest(WindowTestCase):
         shown = []
 
         def cancel(dialog):
-            tracks = dialog.tracks
-            shown.append((tracks.currentRow(), [tracks.item(i).text() for i in range(tracks.count())]))
-            tracks.setCurrentRow(0)
+            shown.append((dialog.selected_tracks(), [box.text() for box in dialog.boxes.values()]))
+            dialog.boxes[1].click()
             return False
 
         with mock.patch.object(AudioTrackDialog, "exec", cancel):
             self.page.file_list.itemDoubleClicked.emit(self.page.file_list.item(0))
-        self.assertEqual(shown, [(2, ["Track 1", "Track 2 · Commentary · eng", "Track 3 · Late"])])
-        self.assertEqual(self.page.request().audio_tracks, {self.first: 3})
+        self.assertEqual(shown, [((3,), ["Track 1", "Track 2 · Commentary · eng", "Track 3 · Late"])])
+        self.assertEqual(self.page.request().audio_tracks, {self.first: (3,)})
 
     def test_missing_track_requires_a_new_selection(self):
         self.choose(0, 3)
@@ -618,14 +723,14 @@ class AudioTrackTest(WindowTestCase):
 
         def inspect(dialog):
             enabled.append(dialog.yesButton.isEnabled())
-            dialog.tracks.setCurrentRow(0)
+            dialog.boxes[1].click()
             enabled.append(dialog.yesButton.isEnabled())
             return False
 
         with mock.patch.object(AudioTrackDialog, "exec", inspect):
             self.page.track_button.click()
         self.assertEqual(enabled, [False, True])
-        self.assertEqual(self.page.request().audio_tracks, {self.first: 3})
+        self.assertEqual(self.page.request().audio_tracks, {self.first: (3,)})
         self.choose(0, 1)
         self.assertFalse(self.page.request().audio_tracks)
 
@@ -641,9 +746,9 @@ class AudioTrackTest(WindowTestCase):
             self.assertTrue(wait_until(lambda: not self.page.running))
         self.assertEqual((self.window.finished_count, self.window.failed_count), (1, 1))
         self.assertIn(tr("transcribe.decode_failed", number=2), self.page.log.toPlainText())
-        self.assertIs(results.transcripts[self.first], previous)
+        self.assertIs(results.transcripts[previous.key], previous)
         self.assertEqual(previous.lines[0].text, "Edited")
-        self.assertEqual(results.transcripts[self.second].lines[0].text, "220")
+        self.assertEqual(results.transcripts[self.second, 1, 1].lines[0].text, "220")
 
     def test_decoded_silence_is_valid_audio(self):
         make_video(self.first, silent_track=3)
@@ -652,7 +757,7 @@ class AudioTrackTest(WindowTestCase):
             self.press_start()
             self.assertTrue(wait_until(lambda: not self.page.running))
         self.assertEqual((self.window.finished_count, self.window.failed_count), (2, 0))
-        silent = self.window.results_page.transcripts[self.first]
+        silent = self.window.results_page.transcripts[self.first, 3, 1]
         self.assertEqual(silent.duration, 3.0)  # two seconds of delay and one second of decoded silence
         self.assertEqual(silent.lines[0].text, "0")
 
@@ -674,12 +779,12 @@ class AudioTrackTest(WindowTestCase):
         self.assertIn(tr("transcribe.track_missing", number=3), self.page.log.toPlainText())
         self.assertIn(tr("transcribe.no_audio"), self.page.log.toPlainText())
         results = self.window.results_page
-        self.assertEqual({path: result.lines[0].text for path, result in results.transcripts.items()},
+        self.assertEqual({result.source_path: result.lines[0].text for result in results.all_transcripts()},
                          {self.first: "660", self.second: "440", single: "220"})
-        self.assertAlmostEqual(results.transcripts[self.first].lines[0].start, 2.0, places=3)
-        self.assertEqual({path: result.audio_track for path, result in results.transcripts.items()},
+        self.assertAlmostEqual(results.transcripts[self.first, 3, 1].lines[0].start, 2.0, places=3)
+        self.assertEqual({result.source_path: result.audio_track for result in results.all_transcripts()},
                          {self.first: 3, self.second: 2, single: 1})
-        select_by_data(results.file_choice, self.first)
+        select_by_data(results.file_choice, (self.first, 3, 1))
         results.table.item(0, 2).setText("Edited")
         results.output_dir.set_folder(self.folder.name)
         results.export_all.click()
@@ -718,9 +823,10 @@ class ResultsChoiceTest(WindowTestCase):
         for path in (first, os.path.join("day1", "intro.wav"), second):
             self.window.results_page.add_transcript(Transcript(path, "en", 1.0, [SubtitleLine(0.0, 1.0, path)]))
         choice = self.window.results_page.file_choice
-        self.assertEqual([choice.itemText(i) for i in range(choice.count())], [first, "intro.wav", second])
-        choice.setCurrentIndex(choice.findText(second))
-        self.assertEqual(choice.currentData(), second)
+        self.assertEqual([choice.itemText(i) for i in range(choice.count())],
+                         ["Track 1 · " + name for name in (first, "intro.wav", second)])
+        choice.setCurrentIndex(choice.findText("Track 1 · " + second))
+        self.assertEqual(choice.currentData(), (second, 1, 1))
 
 
 class ResultsEditTest(WindowTestCase):

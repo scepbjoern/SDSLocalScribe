@@ -28,6 +28,7 @@ from cohere_asr.transcript import PieceTranscript, SubtitleLine, Transcript
 from cohere_gui.i18n import set_language, tr
 from cohere_gui.results_page import PLAY_COLUMN, ResultsPage
 from cohere_gui.review_audio import review_wave
+from cohere_gui.widgets import select_by_data
 from tests.synthetic_media import make_video
 
 APP = QApplication.instance() or QApplication([])
@@ -86,6 +87,7 @@ class ReviewAudioTest(unittest.TestCase):
         digest = sha256(load_audio(self.path, number)).digest()
         result = Transcript(self.path, "en", start + 1, [SubtitleLine(start, start + 0.9, "Test")], number, digest)
         self.page.add_transcript(result)
+        select_by_data(self.page.file_choice, result.key)
         APP.processEvents()
         return result
 
@@ -138,6 +140,8 @@ class ReviewAudioTest(unittest.TestCase):
         p.toggle.click()
         self.assertTrue(until(lambda: 0 < player.position() < 2000))
         self.page.add_transcript(Transcript("other.wav", "en", 5.0, []))
+        self.assertIs(p._player, player)
+        self.page.file_choice.setCurrentIndex(1)
         self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.StoppedState)
         self.assertIsNone(p._player)
         self.assertEqual(p.slider.value(), 0)
@@ -160,6 +164,21 @@ class ReviewAudioTest(unittest.TestCase):
             second.ready.emit(review_wave(self.path, 2, Event(), second.digest), False)
             APP.processEvents()
             self.create.assert_not_called()
+
+    def test_background_result_for_same_file_does_not_redirect_playback(self):
+        playing = self.controls.transcript
+        self.controls.toggle.click()
+        self.assertTrue(until(self.controls.is_playing))
+        player = self.controls._player
+        other = Transcript(self.path, "en", 1, [], 2, sha256(load_audio(self.path, 2)).digest())
+        self.page.add_transcript(other)
+        self.assertIs(self.controls._player, player)
+        self.assertIs(self.controls.transcript, playing)
+        self.assertTrue(self.controls.is_playing())
+        select_by_data(self.page.file_choice, other.key)
+        self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.StoppedState)
+        self.assertIs(self.controls.transcript, other)
+        self.assertIsNone(self.controls._player)
 
     def test_time_edit_updates_highlight_and_jump_and_keeps_selection(self):
         result = self.select(3)
@@ -306,6 +325,7 @@ class ReviewAudioTest(unittest.TestCase):
         return Transcript(path, "en", 120, lines, audio_digest=sha256(load_audio(path)).digest())
 
     def start_review(self, result, state):
+        self.controls.stop()
         self.page.add_transcript(result)
         APP.processEvents()
         if state == "initial":
@@ -355,7 +375,7 @@ class ReviewAudioTest(unittest.TestCase):
         self.page.add_transcript(other)
         APP.processEvents()
         self.assertIs(self.controls.transcript, result)
-        self.assertEqual(self.page.file_choice.currentData(), self.path)
+        self.assertEqual(self.page.file_choice.currentData(), result.key)
         self.assertEqual(self.page.file_choice.count(), 2)
         self.assertTrue(editor.isVisible())
         self.assertEqual(editor.text(), text)
@@ -367,10 +387,17 @@ class ReviewAudioTest(unittest.TestCase):
         self.assertEqual(result.lines[0].text, text)
         self.assertEqual(self.table.item(0, 2).text(), text)
 
-    def test_replacing_an_entry_commits_to_the_previous_transcript_only(self):
+    def test_rerun_preserves_active_editor_and_commits_only_to_previous_version(self):
         previous = self.controls.transcript
-        self.begin_edit("Grüezi")
-        replacement = self.select(2)
+        editor = self.begin_edit("Grüezi")
+        replacement = replace(previous, lines=[replace(previous.lines[0])])
+        self.page.add_transcript(replacement)
+        self.assertIs(self.controls.transcript, previous)
+        self.assertTrue(self.table.is_editing())
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        APP.processEvents()
+        self.assertEqual(replacement.version, 2)
+        select_by_data(self.page.file_choice, replacement.key)
         self.assertEqual(previous.lines[0].text, "Grüezi")
         self.assertEqual(replacement.lines[0].text, "Test")
         self.assertIs(self.controls.transcript, replacement)

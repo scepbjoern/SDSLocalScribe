@@ -178,6 +178,19 @@ class SubtitleWritersTest(unittest.TestCase):
             write_subtitles([self.transcript], ExportOptions(["srt"], folder))
             self.assertEqual([os.path.basename(p) for p in existing_targets([self.transcript], options)], ["talk.srt"])
 
+    def test_track_names_cannot_replace_sources_with_matching_suffixes(self):
+        first = Transcript("talk.mkv", "en", 1, [], 1)
+        second = Transcript("talk.mkv", "en", 1, [], 2)
+        other = Transcript("talk_track-2.wav", "en", 1, [], 1)
+        with tempfile.TemporaryDirectory() as folder:
+            options = ExportOptions(["srt"], folder)
+            results = [first, second, other]
+            written = write_subtitles(results, options)
+            self.assertEqual([Path(path).name for path in written],
+                             ["talk.srt", "talk_track-2.srt", "talk_track-2 (2).srt"])
+            for result, path in zip(results, written):
+                self.assertEqual(existing_targets([result], options, results), [path])
+
     def test_exporting_one_recording_keeps_the_name_it_gets_among_all_of_them(self):
         first = Transcript("/a/talk.wav", "en", 1.0, [SubtitleLine(0.0, 1.0, "first")])
         second = Transcript("/b/talk.mp4", "en", 1.0, [SubtitleLine(0.0, 1.0, "second")])
@@ -498,6 +511,37 @@ class SharedBatchesTest(unittest.TestCase):
 
     def setUp(self):
         self.piece_seconds = []
+
+    def test_multitrack_selection_is_frozen_and_cancellable_between_tracks(self):
+        from cohere_asr.request import TranscriptionRequest
+        from cohere_asr.shared_batches import Cancelled, SharedBatches
+
+        choice = [3, 2, 2]
+        request = TranscriptionRequest(audio_tracks={"a.mkv": choice})
+        choice.clear()
+        self.assertEqual(request.jobs(["a.mkv", "b.wav"]), [("a.mkv", 2), ("a.mkv", 3), ("b.wav", 1)])
+        events = RecordedEvents()
+        events.cancel_requested = lambda: bool(events.progress)
+        model = mock.Mock()
+        with mock.patch("cohere_asr.shared_batches.load_audio", return_value=np.ones(SAMPLING_RATE)) as decode:
+            with self.assertRaises(Cancelled):
+                SharedBatches(model, request, events, 4).run(["a.mkv", "b.wav"])
+            decode.assert_called_once_with("a.mkv", track=2)
+        model.assert_not_called()
+        self.assertFalse(events.failed)
+
+    def test_bad_track_in_shared_inference_does_not_fail_other_tracks(self):
+        from cohere_asr.request import TranscriptionRequest
+        from cohere_asr.shared_batches import SharedBatches
+        request = TranscriptionRequest(audio_tracks={"a.mkv": (2, 3)})
+        events = RecordedEvents()
+        model = FakeModel(fails_over=2)
+        with mock.patch("cohere_asr.shared_batches.load_audio",
+                        side_effect=[np.ones(3 * SAMPLING_RATE), np.ones(SAMPLING_RATE)]):
+            SharedBatches(model.transcribe, request, events, 4).run(["a.mkv"])
+        self.assertEqual(set(events.failed), {0})
+        self.assertEqual(events.done[1].audio_track, 3)
+        self.assertEqual(events.done[1].duration, 1)
 
     def run_files(self, paths, events, model=None, batch_size=3):
         from unittest import mock

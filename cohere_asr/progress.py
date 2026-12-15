@@ -14,7 +14,7 @@ class Stage(Enum):
 
 
 class TranscriptionEvents(Protocol):
-    """Receives a run's news; files are numbered by their place in the list given to the run."""
+    """Indices identify (file, track) pairs in TranscriptionRequest.jobs order."""
 
     def file_started(self, index: int, path: str) -> None: ...
 

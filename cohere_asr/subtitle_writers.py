@@ -41,9 +41,18 @@ def existing_targets(transcripts: List[Transcript], options: ExportOptions,
 
 def _planned_files(transcripts: List[Transcript], options: ExportOptions,
                    named_among: List[Transcript]) -> List[Tuple[Transcript, str, str]]:
-    sources = [transcript.source_path for transcript in named_among]
-    base_of = dict(zip(sources, unique_base_paths(sources, options.output_dir)))
-    return [(transcript, f"{base_of[transcript.source_path]}.{subtitle_format}", subtitle_format)
+    # Keep the original name for track 1 even when more tracks arrive later.
+    # Apply suffixes before collision resolution (a source can itself be called talk_track-2).
+    bases = []
+    for result in named_among:
+        base = _source_base(result.source_path, options.output_dir)
+        if result.audio_track != 1:
+            base += f"_track-{result.audio_track}"
+        if result.version != 1:
+            base += f"_v{result.version}"
+        bases.append(base)
+    base_of = dict(zip((result.key for result in named_among), _unique_paths(bases)))
+    return [(transcript, f"{base_of[transcript.key]}.{subtitle_format}", subtitle_format)
             for transcript in transcripts
             for subtitle_format in options.formats]
 
@@ -69,15 +78,22 @@ def _replace_file(path: str, text: str, encoding: str) -> None:
 def unique_base_paths(source_paths: List[str], output_dir: Optional[str]) -> List[str]:
     """Output paths without extension. Sources that share a name ("a/talk.wav", "b/talk.mp4") would
     overwrite each other in one output folder, so later ones get " (2)", " (3)", ... appended."""
+    return _unique_paths([_source_base(path, output_dir) for path in source_paths])
+
+
+def _source_base(path: str, output_dir: Optional[str]) -> str:
+    folder = output_dir or os.path.dirname(os.path.abspath(path))
+    return os.path.join(folder, os.path.splitext(os.path.basename(path))[0])
+
+
+def _unique_paths(candidates: List[str]) -> List[str]:
     taken = set()
     bases = []
-    for source_path in source_paths:
-        folder = output_dir or os.path.dirname(os.path.abspath(source_path))
-        name = os.path.splitext(os.path.basename(source_path))[0]
-        base, copy_number = os.path.join(folder, name), 2
-        while os.path.normcase(base) in taken:
-            base, copy_number = os.path.join(folder, f"{name} ({copy_number})"), copy_number + 1
-        taken.add(os.path.normcase(base))
+    for candidate in candidates:
+        base, copy_number = candidate, 2
+        while os.path.normcase(os.path.abspath(base)) in taken:
+            base, copy_number = f"{candidate} ({copy_number})", copy_number + 1
+        taken.add(os.path.normcase(os.path.abspath(base)))
         bases.append(base)
     return bases
 

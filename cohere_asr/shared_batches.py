@@ -42,6 +42,7 @@ class Cancelled(Exception):
 class _OpenFile:
     index: int
     path: str
+    track: int
     duration: float
     speech_seconds: float
     pieces_waiting: int
@@ -75,9 +76,9 @@ class SharedBatches:
     queue: Deque[_QueuedPiece] = field(default_factory=deque)
 
     def run(self, paths: List[str]) -> None:
-        for index, path in enumerate(paths):
+        for index, (path, track) in enumerate(self.request.jobs(paths)):
             self._stop_if_asked()
-            opened = self._open(index, path)
+            opened = self._open(index, path, track)
             if opened and opened.is_complete():  # no speech at all
                 self._finish(opened)
             while len(self.queue) >= self._window_size():
@@ -88,11 +89,11 @@ class SharedBatches:
     def _window_size(self) -> int:
         return self.batch_size * BATCHES_PER_SORT_WINDOW
 
-    def _open(self, index: int, path: str) -> Optional[_OpenFile]:
+    def _open(self, index: int, path: str, track: int) -> Optional[_OpenFile]:
         self.events.file_started(index, path)
         try:
             self.events.stage_progress(index, Stage.READING_AUDIO, 0.0)
-            audio = load_audio(path, track=self.request.audio_tracks.get(path, 1))
+            audio = load_audio(path, track=track)
             # Hash the decoded timeline before any speech detection or chunking.
             audio_digest = sha256(audio).digest()
             self.events.stage_progress(index, Stage.READING_AUDIO, 1.0)
@@ -101,7 +102,7 @@ class SharedBatches:
         except Exception as error:  # one unreadable file must not stop the rest
             self.events.file_failed(index, path, error)
             return None
-        opened = _OpenFile(index, path, len(audio) / SAMPLING_RATE, audio_digest=audio_digest,
+        opened = _OpenFile(index, path, track, len(audio) / SAMPLING_RATE, audio_digest=audio_digest,
                            speech_seconds=sum(piece.seconds for piece in pieces), pieces_waiting=len(pieces))
         self.queue.extend(_QueuedPiece(opened, piece) for piece in pieces)
         return opened
@@ -117,12 +118,25 @@ class SharedBatches:
         if not batch:
             return
         owners = list(dict.fromkeys(queued.owner for queued in batch))
+        for owner in owners:
+            self.events.stage_progress(owner.index, Stage.TRANSCRIBING, owner.transcribed_share())
         try:
             results = self.run_batch([queued.piece for queued in batch])
-        except Exception as error:  # a failed batch fails only the files it held
+            if len(results) != len(batch):
+                raise ValueError("Incomplete transcription batch")
+        except Cancelled:
+            raise
+        except Exception as error:
+            if len(owners) == 1:
+                self._fail(owners[0], error)
+                return
+            results = None
+        if results is None:
+            # Retry separately after releasing the failed call's traceback and tensors.
             for owner in owners:
-                self._fail(owner, error)
+                self._run_batch([queued for queued in batch if queued.owner is owner])
             return
+        self._stop_if_asked()
         for queued, result in zip(batch, results):
             self._take(queued, result)
         for owner in owners:
@@ -144,7 +158,7 @@ class SharedBatches:
     def _finish(self, opened: _OpenFile) -> None:
         try:
             transcript = finished_transcript(opened.path, opened.duration, opened.lines(), self.request,
-                                             opened.audio_digest)
+                                             opened.audio_digest, opened.track)
         except Exception as error:  # one file's failure must not stop the rest
             self.events.file_failed(opened.index, opened.path, error)
             return
@@ -161,9 +175,9 @@ class SharedBatches:
 
 
 def finished_transcript(path: str, duration: float, lines: List[SubtitleLine],
-                        request: TranscriptionRequest, audio_digest: bytes) -> Transcript:
+                        request: TranscriptionRequest, audio_digest: bytes, track: int) -> Transcript:
     language = request.language or guess_language_from_text(" ".join(line.text for line in lines))
     if language == "zh":
         lines = convert_lines(lines, request.chinese_script)
     return Transcript(source_path=path, language=language, duration=duration, lines=lines,
-                      audio_track=request.audio_tracks.get(path, 1), audio_digest=audio_digest)
+                      audio_track=track, audio_digest=audio_digest)

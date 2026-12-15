@@ -3,12 +3,12 @@
 
 import os
 from html import escape
-from typing import List
+from typing import List, Tuple
 
 from av.error import FFmpegError
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidgetItem, QSizePolicy
-from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, DoubleSpinBox, InfoBar, ListWidget, MessageBoxBase,
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, DoubleSpinBox, InfoBar, ListWidget, MessageBoxBase,
                             PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, SwitchButton)
 
 from cohere_asr.audio import AudioTrack, audio_tracks
@@ -50,38 +50,50 @@ class MediaItem(QListWidgetItem):
         super().__init__()
         self.path = path
         self.setToolTip(f"<span>{escape(path)}</span>")
-        self.set_track(1)
+        self.set_tracks((1,))
 
-    def set_track(self, number: int) -> None:
-        self.track = number
-        self.setText(f"{tr('transcribe.track', number=number)}   ·   {self.path}")
+    def set_tracks(self, numbers: Tuple[int, ...]) -> None:
+        self.tracks = numbers
+        label = " + ".join(tr("transcribe.track", number=number) for number in numbers)
+        self.setText(f"{label}   ·   {self.path}")
 
 
 class AudioTrackDialog(MessageBoxBase):
     def __init__(self, parent, item: MediaItem, tracks: List[AudioTrack]):
         super().__init__(parent)
-        self.viewLayout.addWidget(BodyLabel(tr("transcribe.choose_track")))
+        self.viewLayout.addWidget(BodyLabel(tr("transcribe.track_hint")))
         source = CaptionLabel()
         source.setTextFormat(Qt.TextFormat.PlainText)
         source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, 460))
         source.setToolTip(item.toolTip())
         self.viewLayout.addWidget(source)
-        self.tracks = ListWidget()
-        self.tracks.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tracks.setFixedSize(460, 210)
+        choices = ListWidget()
+        choices.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        choices.setFixedSize(460, 210)
+        self.boxes = {}
         for track in tracks:
             parts = (tr("transcribe.track", number=track.number), track.title, track.language)
             label = " · ".join(part for part in parts if part)
-            entry = QListWidgetItem(label, self.tracks)
-            entry.setToolTip(f"<span>{escape(label)}</span>")
-        self.viewLayout.addWidget(self.tracks)
-        if item.track > len(tracks):
-            self.viewLayout.addWidget(CaptionLabel(tr("transcribe.track_missing", number=item.track)))
-        else:
-            self.tracks.setCurrentRow(item.track - 1)
-        self.yesButton.setEnabled(bool(self.tracks.selectedItems()))
-        self.tracks.itemSelectionChanged.connect(lambda: self.yesButton.setEnabled(bool(self.tracks.selectedItems())))
-        self.tracks.itemDoubleClicked.connect(self.accept)
+            box = CheckBox()
+            box.setText(box.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 400).replace("&", "&&"))
+            box.setToolTip(f"<span>{escape(label)}</span>")
+            box.setChecked(track.number in item.tracks)
+            self.boxes[track.number] = box
+            entry = QListWidgetItem(choices)
+            entry.setSizeHint(box.sizeHint())
+            choices.setItemWidget(entry, box)
+            box.toggled.connect(self._update_ok)
+        self.viewLayout.addWidget(choices)
+        missing = [str(number) for number in item.tracks if number not in self.boxes]
+        if missing:
+            self.viewLayout.addWidget(CaptionLabel(tr("transcribe.track_missing", number=", ".join(missing))))
+        self._update_ok()
+
+    def selected_tracks(self) -> Tuple[int, ...]:
+        return tuple(number for number, box in self.boxes.items() if box.isChecked())
+
+    def _update_ok(self) -> None:
+        self.yesButton.setEnabled(bool(self.selected_tracks()))
 
 
 class TranscribePage(Page):
@@ -90,6 +102,8 @@ class TranscribePage(Page):
 
     def __init__(self, parent=None):
         super().__init__("transcribePage", tr("transcribe.title"), parent)
+        self.column.setContentsMargins(36, 12, 36, 12)
+        self.column.setSpacing(8)
         self.running = False
         self._build_file_card()
         self._build_options_card()
@@ -99,10 +113,12 @@ class TranscribePage(Page):
 
     def _build_file_card(self) -> None:
         rows = self.add_card()
+        rows.setContentsMargins(20, 8, 20, 8)
+        rows.setSpacing(6)
         rows.addWidget(BodyLabel(tr("transcribe.files")))
         self.file_list = ListWidget()
         self.file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.file_list.setMinimumHeight(150)
+        self.file_list.setMinimumHeight(116)
         # Use the minimum on short screens so Start still fits below the profile bar.
         self.file_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.file_list.itemDoubleClicked.connect(self._choose_track)
@@ -124,6 +140,8 @@ class TranscribePage(Page):
 
     def _build_options_card(self) -> None:
         rows = self.add_card()
+        rows.setContentsMargins(20, 8, 20, 8)
+        rows.setSpacing(6)
         self.language = ComboBox()
         self.language.addItem(tr("transcribe.language.auto"), userData="")
         for code, native_name in LANGUAGE_NAMES.items():  # native names need no translation
@@ -163,6 +181,9 @@ class TranscribePage(Page):
         self.start_button = PrimaryPushButton(tr("transcribe.start"))
         self.start_button.clicked.connect(self._on_start_clicked)
         self.current_file = BodyLabel()
+        self.current_file.setTextFormat(Qt.TextFormat.PlainText)
+        self.current_file.setMinimumWidth(0)
+        self.current_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.stage = CaptionLabel()
         actions.addWidget(self.start_button)
         actions.addSpacing(12)
@@ -175,8 +196,9 @@ class TranscribePage(Page):
         self.column.addWidget(self.progress)
         self.log = PlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setMinimumHeight(140)
-        self.column.addWidget(self.log)
+        self.log.setMinimumHeight(80)
+        self.log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.column.addWidget(self.log, stretch=1)
 
     # --- files ------------------------------------------------------------------------------------
 
@@ -212,8 +234,8 @@ class TranscribePage(Page):
             InfoBar.error(tr("transcribe.choose_track"), tr("transcribe.no_audio"), parent=self.window())
             return
         dialog = AudioTrackDialog(self.window(), item, tracks)
-        if dialog.exec() and dialog.tracks.selectedItems():
-            item.set_track(dialog.tracks.currentRow() + 1)
+        if dialog.exec() and dialog.selected_tracks():
+            item.set_tracks(dialog.selected_tracks())
         dialog.deleteLater()
 
     def _add_files(self) -> None:
@@ -237,7 +259,7 @@ class TranscribePage(Page):
         voice_detection = (VoiceDetection(threshold=round(self.voice_threshold.value(), 2))
                            if self.use_voice_detection.isChecked() else None)
         return TranscriptionRequest(
-            audio_tracks={item.path: item.track for item in self._items() if item.track != 1},
+            audio_tracks={item.path: item.tracks for item in self._items() if item.tracks != (1,)},
             language=self.language.currentData() or None,
             transcript_mode=self.mode.currentData(),
             voice_detection=voice_detection,
@@ -268,6 +290,7 @@ class TranscribePage(Page):
 
     def show_current_file(self, text: str) -> None:
         self.current_file.setText(text)
+        self.current_file.setToolTip(f"<span>{escape(text)}</span>" if text else "")
 
     def add_log_line(self, text: str) -> None:
         self.log.appendPlainText(text)

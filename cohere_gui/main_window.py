@@ -4,6 +4,7 @@
 import logging
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -176,8 +177,13 @@ class MainWindow(FluentWindow):
         self.batch_started = time.monotonic()
         self._lock_controls()
         worker = TranscribeWorker(self.model.transcriber, paths, batch.request, self)
-        worker.file_started.connect(lambda index, path: self.transcribe_page.show_current_file(
-            tr("transcribe.file_progress", index=index + 1, total=len(paths), name=os.path.basename(path))))
+        names = Counter(os.path.basename(path) for path in paths)
+        self.track_labels = {
+            (path, track): f"{tr('transcribe.track', number=track)} · "
+                           f"{path if names[os.path.basename(path)] > 1 else os.path.basename(path)}"
+            for path, track in worker.jobs
+        }
+        worker.active_track.connect(self._show_active_track)
         worker.progress.connect(self.transcribe_page.show_progress)
         worker.file_done.connect(self._on_file_done)
         worker.file_failed.connect(self._on_file_failed)
@@ -187,16 +193,23 @@ class MainWindow(FluentWindow):
         self.transcribe_worker = worker
         worker.start()
 
+    def _show_active_track(self, index: int) -> None:
+        jobs = self.transcribe_worker.jobs
+        self.transcribe_page.show_current_file(tr("transcribe.file_progress", index=index + 1,
+                                                  total=len(jobs), name=self.track_labels[jobs[index]]))
+
     def _on_file_done(self, transcript: Transcript) -> None:
         self.finished_count += 1
         self.results_page.add_transcript(transcript)
-        self.transcribe_page.add_log_line(tr("transcribe.file_done", name=os.path.basename(transcript.source_path),
+        name = self.track_labels[transcript.source_path, transcript.audio_track]
+        self.transcribe_page.add_log_line(tr("transcribe.file_done", name=name,
                                              length=format_duration(transcript.duration), lines=len(transcript.lines)))
 
-    def _on_file_failed(self, path: str, error: str) -> None:
-        log.error("transcription failed for %s: %s", path, error)
+    def _on_file_failed(self, index: int, error: str) -> None:
+        name = self.track_labels[self.transcribe_worker.jobs[index]] if index >= 0 else tr("transcribe.title")
+        log.error("transcription failed for job %d", index + 1)
         self.failed_count += 1
-        self.transcribe_page.add_log_line(tr("transcribe.file_failed", name=os.path.basename(path), error=error))
+        self.transcribe_page.add_log_line(tr("transcribe.file_failed", name=name, error=error))
 
     def _on_batch_done(self) -> None:
         self._end_batch()
@@ -206,7 +219,10 @@ class MainWindow(FluentWindow):
         summary = tr("transcribe.finished_detail", done=self.finished_count, failed=self.failed_count,
                      time=format_duration(time.monotonic() - self.batch_started))
         self.transcribe_page.add_log_line(summary)
-        self._notify_success(summary, title=tr("transcribe.finished"))
+        if self.failed_count:
+            self._notify_error(summary, title=tr("transcribe.finished"))
+        else:
+            self._notify_success(summary, title=tr("transcribe.finished"))
         if self.finished_count:
             self.switchTo(self.results_page)
 

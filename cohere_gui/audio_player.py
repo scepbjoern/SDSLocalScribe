@@ -113,6 +113,9 @@ class AudioPlayer(QWidget):
     def is_playing(self):
         return self._playing and self._loaded
 
+    def has_preview(self):
+        return self._job is not None or self._player is not None
+
     def _set_playing(self, playing):
         self._playing = playing
         self.toggle.setText(tr("player.pause" if playing else "player.play"))

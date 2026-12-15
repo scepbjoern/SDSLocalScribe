@@ -2,7 +2,9 @@
 """What a transcription produces: timed words, grouped into subtitle lines."""
 
 from dataclasses import dataclass, field, replace
-from typing import List
+from typing import List, Tuple
+
+ResultKey = Tuple[str, int, int]  # source, audio track, version within the open window
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,11 @@ class Transcript:
     lines: List[SubtitleLine]
     audio_track: int = 1  # one-based among audio streams only
     audio_digest: bytes = field(default=b"", repr=False, compare=False)  # in-memory playback check
+    version: int = 1
+
+    @property
+    def key(self) -> ResultKey:
+        return self.source_path, self.audio_track, self.version
 
 
 @dataclass

@@ -3,6 +3,7 @@
 
 import os
 from collections import Counter
+from html import escape
 from typing import Dict, List
 
 from PySide6.QtCore import Qt, Signal, Slot
@@ -13,7 +14,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, Primary
                             TableWidget, themeColor)
 
 from cohere_asr.subtitle_writers import RENDERERS, SUBTITLE_FORMATS, WORD_TIMED_RENDERERS, ExportOptions
-from cohere_asr.transcript import SubtitleLine, Transcript
+from cohere_asr.transcript import ResultKey, SubtitleLine, Transcript
 
 from .audio_player import AudioPlayer
 from .i18n import tr
@@ -78,7 +79,8 @@ class ResultsPage(Page):
 
     def __init__(self, parent=None):
         super().__init__("resultsPage", tr("results.title"), parent)
-        self.transcripts: Dict[str, Transcript] = {}
+        self.transcripts: Dict[ResultKey, Transcript] = {}
+        self._edited = set()
         self._build_editor_card()
         self._build_export_card()
         self._show_selected()
@@ -89,6 +91,7 @@ class ResultsPage(Page):
         rows = self.add_card()
         self.file_choice = ComboBox()
         self.file_choice.setMinimumWidth(360)
+        self.file_choice.setMaximumWidth(540)
         self.file_choice.currentIndexChanged.connect(self._show_selected)
         rows.addWidget(option_row(tr("results.file"), self.file_choice))
 
@@ -142,8 +145,8 @@ class ResultsPage(Page):
         actions = QHBoxLayout()
         self.export_current = PrimaryPushButton(tr("results.export_current"))
         self.export_all = PushButton(tr("results.export_all"))
-        self.export_current.clicked.connect(lambda: self._request_export(self._selected_paths()))
-        self.export_all.clicked.connect(lambda: self._request_export(list(self.transcripts)))
+        self.export_current.clicked.connect(lambda: self.export_requested.emit([self._selected()]))
+        self.export_all.clicked.connect(lambda: self.export_requested.emit(self.all_transcripts()))
         actions.addWidget(self.export_current)
         actions.addWidget(self.export_all)
         actions.addStretch(1)
@@ -152,32 +155,45 @@ class ResultsPage(Page):
     # --- transcripts ------------------------------------------------------------------------------
 
     def add_transcript(self, transcript: Transcript) -> None:
-        path = transcript.source_path
-        editing = self.table.is_editing()
-        replacing_current = path == self.file_choice.currentData()
-        if editing and replacing_current:
-            # A new run of the same source replaces its entry. Commit to the old result first.
-            self.table.commit_current_edit()
-        if path not in self.transcripts:
-            self.file_choice.addItem(path, userData=path)
-        self.transcripts[path] = transcript
+        reviewing = self.table.is_editing() or self.player.has_preview()
+        current = self.file_choice.currentData()
+        # A repeat may refresh an untouched result. Never replace corrections or
+        # move a live editor or player to a different set of lines.
+        previous = next((key for key in reversed(self.transcripts)
+                         if key[:2] == (transcript.source_path, transcript.audio_track)), None)
+        if previous:
+            transcript.version = previous[2]
+        if previous in self._edited or (reviewing and previous == current):
+            transcript.version += 1
+        key = transcript.key
+        new = key not in self.transcripts
+        self.transcripts[key] = transcript
+        if new:
+            self.file_choice.addItem("", userData=key)
         self._label_file_choices()
-        if editing and not replacing_current:
-            return  # Keep the editor, its selection and playback on the current result.
-        if path == self.file_choice.currentData():
+        if reviewing:
+            return
+        if key == current:
             self._show_selected()
         else:
-            select_by_data(self.file_choice, path)
+            select_by_data(self.file_choice, key)
 
     def all_transcripts(self) -> List[Transcript]:
         return list(self.transcripts.values())
 
     def _label_file_choices(self) -> None:
-        # The menu finds an entry by its text, so two recordings named alike show their full paths.
-        names = [os.path.basename(path) for path in self.transcripts]
-        uses = Counter(names)
-        for index, (path, name) in enumerate(zip(self.transcripts, names)):
-            label = name if uses[name] == 1 else path
+        metrics = self.file_choice.fontMetrics()
+        sources = {result.source_path for result in self.transcripts.values()}
+        uses = Counter(os.path.basename(path) for path in sources)
+        for index, (path, track, version) in enumerate(self.transcripts):
+            name = os.path.basename(path)
+            label = tr("transcribe.track", number=track)
+            if version > 1:
+                label += " · " + tr("results.version", number=version)
+            label += " · " + (path if uses[name] > 1 else name)
+            # The menu looks up items by text. Keep even elided paths distinct.
+            if metrics.horizontalAdvance(label) > 460:
+                label = f"#{index + 1} · " + metrics.elidedText(label, Qt.TextElideMode.ElideMiddle, 400)
             if self.file_choice.itemText(index) != label:
                 self.file_choice.setItemText(index, label)
 
@@ -189,18 +205,15 @@ class ResultsPage(Page):
         return ExportOptions(self.selected_formats(), self.output_dir.folder() or None, self.encoding.currentData(),
                              renderers)
 
-    def _selected_paths(self) -> List[str]:
-        path = self.file_choice.currentData()
-        return [path] if path else []
-
-    def _request_export(self, paths: List[str]) -> None:
-        self.export_requested.emit([self.transcripts[path] for path in paths])
+    def _selected(self):
+        return self.transcripts.get(self.file_choice.currentData())
 
     def _shown_lines(self) -> List[SubtitleLine]:
-        return self.transcripts[self.file_choice.currentData()].lines
+        return self._selected().lines
 
     def _show_selected(self) -> None:
-        transcript = self.transcripts.get(self.file_choice.currentData())
+        transcript = self._selected()
+        self.file_choice.setToolTip(f"<span>{escape(transcript.source_path)}</span>" if transcript else "")
         has_result = transcript is not None
         self.player.select(transcript)
         self.table.setVisible(has_result)
@@ -251,11 +264,17 @@ class ResultsPage(Page):
         """Write each edit straight into the transcript, so switching files or exporting keeps it."""
         line = self._shown_lines()[item.row()]
         if item.column() == TEXT_COLUMN:
-            line.text = item.text().strip()
+            text = item.text().strip()
+            if text != line.text:
+                self._edited.add(self.file_choice.currentData())
+                line.text = text
             return
         attribute = "start" if item.column() == START_COLUMN else "end"
         try:
-            setattr(line, attribute, _checked_time(line, attribute, item.text()))
+            value = _checked_time(line, attribute, item.text())
+            if value != getattr(line, attribute):
+                self._edited.add(self.file_choice.currentData())
+                setattr(line, attribute, value)
         except ValueError:
             self.invalid_time.emit(item.text())
         self.table.blockSignals(True)
