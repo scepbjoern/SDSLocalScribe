@@ -70,7 +70,8 @@ class ExportNameDialog(MessageBoxBase):
     def _update_preview(self, template):
         self.template = template
         try:
-            plan = plan_subtitles([self.selected], replace(self.options, name_template=template), self.results)
+            options = replace(self.options, name_template=template)
+            plan = plan_subtitles([self.selected], options, self.results, preview=True)
         except InvalidExportName as error:
             self.preview.setPlainText(tr(f"names.{error}"))
             self.yesButton.setEnabled(template is None)

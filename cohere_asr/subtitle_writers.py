@@ -1,6 +1,7 @@
 # coding:utf-8
 """Render subtitle lines as SRT, VTT, TXT, LRC, ASS or SMI files; ASS and LRC can also time every word."""
 
+import hashlib
 import os
 import re
 import stat
@@ -37,6 +38,7 @@ class PlannedFile:
     subtitle_format: str
     # File identity and revision at the time of the overwrite prompt.
     expected: TargetState
+    digest: Optional[bytes] = field(repr=False)
 
 
 ExportPlan = List[PlannedFile]
@@ -57,8 +59,18 @@ def _target_state(path: str) -> TargetState:
     return TargetState(directory, (info.st_dev, info.st_ino), (info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
 
+def _content_digest(path: str) -> bytes:
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for block in iter(lambda: source.read(65536), b""):
+            digest.update(block)
+    return digest.digest()
+
+
 def _check_unchanged(item: PlannedFile) -> None:
     if _target_state(item.path) != item.expected:
+        raise InvalidExportName("changed")
+    if item.expected.identity is not None and _content_digest(item.path) != item.digest:
         raise InvalidExportName("changed")
 
 
@@ -85,7 +97,7 @@ def write_planned(plan: ExportPlan, options: ExportOptions) -> List[str]:
 def existing_targets(transcripts: List[Transcript], options: ExportOptions,
                      named_among: Optional[List[Transcript]] = None) -> List[str]:
     """The files that `write_subtitles` would replace."""
-    return replacements(plan_subtitles(transcripts, options, named_among))
+    return replacements(plan_subtitles(transcripts, options, named_among, preview=True))
 
 
 def replacements(plan: ExportPlan) -> List[str]:
@@ -93,7 +105,8 @@ def replacements(plan: ExportPlan) -> List[str]:
 
 
 def plan_subtitles(transcripts: List[Transcript], options: ExportOptions,
-                   named_among: Optional[List[Transcript]] = None) -> ExportPlan:
+                   named_among: Optional[List[Transcript]] = None, *, preview: bool = False) -> ExportPlan:
+    """Only actual exports read existing files to detect edits across the confirmation prompt."""
     base_of = export_base_paths(named_among or transcripts, options.output_dir, options.name_template)
     plan = []
     identities = set()
@@ -105,7 +118,8 @@ def plan_subtitles(transcripts: List[Transcript], options: ExportOptions,
                 if state.identity in identities:
                     raise InvalidExportName("alias")
                 identities.add(state.identity)
-            plan.append(PlannedFile(transcript, path, subtitle_format, state))
+            digest = _content_digest(path) if not preview and state.identity is not None else None
+            plan.append(PlannedFile(transcript, path, subtitle_format, state, digest))
     return plan
 
 

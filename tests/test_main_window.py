@@ -1054,6 +1054,53 @@ class ExportDialogTest(WindowTestCase):
             self.assertFalse(self.window._may_replace(paths))
         self.assertEqual(shown, paths)
 
+    def test_same_size_edit_with_restored_mtime_aborts_until_confirmed_again(self):
+        page = self.window.results_page
+        page.output_dir.set_folder(self.folder.name)
+        page.add_transcript(Transcript("talk.wav", "de", 1, [SubtitleLine(0, 1, "replacement")]))
+        page.format_boxes["txt"].setChecked(True)
+        first, second = Path(self.folder.name, "talk.srt"), Path(self.folder.name, "talk.txt")
+        first.write_bytes(b"keep")
+        prefix = b"x" * 131072  # Change only the last block.
+        second.write_bytes(prefix + b"A")
+        before = second.stat()
+
+        def confirm(paths):
+            second.write_bytes(prefix + b"B")
+            os.utime(second, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return True
+
+        with mock.patch.object(self.window, "_may_replace", side_effect=confirm) as prompt, \
+                mock.patch.object(self.window, "_notify_error") as notify:
+            page.export_all.click()
+            prompt.assert_called_once_with([str(first), str(second)])
+            notify.assert_called_once_with(tr("names.changed"), title=tr("names.title"))
+        self.assertEqual(second.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(second.stat().st_size, before.st_size)
+        self.assertEqual(first.read_bytes(), b"keep")
+        self.assertEqual(second.read_bytes(), prefix + b"B")
+        with mock.patch.object(self.window, "_may_replace", return_value=True) as prompt:
+            page.export_all.click()
+            prompt.assert_called_once_with([str(first), str(second)])
+        self.assertIn(b"replacement", first.read_bytes())
+        self.assertEqual(second.read_bytes(), b"replacement\n")
+
+    def test_preview_never_reads_existing_file_contents(self):
+        page = self.window.results_page
+        page.output_dir.set_folder(self.folder.name)
+        result = Transcript("talk.wav", "de", 1, [])
+        page.add_transcript(result)
+        for stem in ("talk", "talk-1"):
+            Path(self.folder.name, stem + ".srt").write_bytes(b"existing")
+        with mock.patch("cohere_asr.subtitle_writers.open", side_effect=OSError("Unexpected read")) as read:
+            dialog = ExportNameDialog(self.window, [result], result.key, page.export_options())
+            self.assertEqual(dialog.preview.toPlainText(), "talk.srt")
+            dialog.pattern.setText("{source}-{track}")
+            self.assertEqual(dialog.preview.toPlainText(), "talk-1.srt")
+            dialog.reset.click()
+            read.assert_not_called()
+            dialog.deleteLater()
+
     def test_new_target_during_confirmation_aborts_before_writing(self):
         page = self.window.results_page
         page.output_dir.set_folder(self.folder.name)
