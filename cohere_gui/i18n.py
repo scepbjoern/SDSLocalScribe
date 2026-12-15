@@ -256,6 +256,26 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "results.col.start": {"zh_TW": "開始", "zh_CN": "开始", "en": "Start"},
     "results.col.end": {"zh_TW": "結束", "zh_CN": "结束", "en": "End"},
     "results.col.text": {"zh_TW": "文字", "zh_CN": "文本", "en": "Text"},
+    "player.play": {"zh_TW": "播放", "zh_CN": "播放", "en": "Play"},
+    "player.pause": {"zh_TW": "暫停", "zh_CN": "暂停", "en": "Pause"},
+    "player.back": {"zh_TW": "−5 秒", "zh_CN": "−5 秒", "en": "−5 s"},
+    "player.position": {"zh_TW": "播放位置", "zh_CN": "播放位置", "en": "Playback position"},
+    "player.speed": {"zh_TW": "播放速度", "zh_CN": "播放速度", "en": "Playback speed"},
+    "player.line": {"zh_TW": "從這一行播放", "zh_CN": "从这一行播放", "en": "Play from this line"},
+    "player.preparing": {"zh_TW": "正在準備音訊…", "zh_CN": "正在准备音频…", "en": "Preparing audio…"},
+    "player.outside": {
+        "zh_TW": "這一行的開始時間超出音訊範圍。", "zh_CN": "这一行的开始时间超出音频范围。",
+        "en": "This line starts outside the audio.",
+    },
+    "player.unavailable": {
+        "zh_TW": "無法播放。請檢查本機檔案及所選音軌。仍可編輯及匯出。",
+        "zh_CN": "无法播放。请检查本地文件及所选音轨。仍可编辑和导出。",
+        "en": "Cannot play this track. Check the local file and track. You can still edit and export.",
+    },
+    "player.output": {
+        "zh_TW": "無法使用音訊輸出。仍可編輯及匯出。", "zh_CN": "音频输出不可用。仍可编辑和导出。",
+        "en": "Audio output is unavailable. You can still edit and export.",
+    },
     "results.edit_hint": {
         "zh_TW": "雙擊儲存格即可修改文字或時間（時:分:秒.毫秒）。",
         "zh_CN": "双击单元格即可修改文本或时间（时:分:秒.毫秒）。",

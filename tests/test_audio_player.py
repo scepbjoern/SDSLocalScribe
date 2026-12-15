@@ -1,0 +1,245 @@
+"""Offscreen playback with synthetic audio and no audio output device."""
+
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtMultimedia import QAudioDecoder, QMediaPlayer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit
+
+from cohere_asr.audio import SAMPLING_RATE
+from cohere_asr.transcript import SubtitleLine, Transcript
+from cohere_gui.i18n import set_language, tr
+from cohere_gui.results_page import PLAY_COLUMN, ResultsPage
+from cohere_gui.review_audio import review_wave
+from tests.synthetic_media import make_video
+
+APP = QApplication.instance() or QApplication([])
+
+
+def until(condition):
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        APP.processEvents()
+        time.sleep(0.005)
+    return condition()
+
+
+def qt_samples(data):
+    """Decode exactly what we handed the player, without routing sound to a device."""
+    source = QBuffer()
+    source.setData(data)
+    source.open(QIODevice.OpenModeFlag.ReadOnly)
+    decoder = QAudioDecoder()
+    chunks, done = [], []
+
+    def read():
+        buffer = decoder.read()
+        chunks.append(bytes(buffer.data()))
+
+    decoder.bufferReady.connect(read)
+    decoder.finished.connect(lambda: done.append(True))
+    decoder.setSourceDevice(source)
+    decoder.start()
+    if not until(lambda: done):
+        raise AssertionError(decoder.errorString())
+    return np.frombuffer(b"".join(chunks), dtype="<i2")
+
+
+class ReviewAudioTest(unittest.TestCase):
+    def setUp(self):
+        set_language("en")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = str(Path(folder.name, "tracks.mkv"))
+        make_video(self.path)
+        self.page = ResultsPage()
+        self.page.resize(900, 800)
+        self.page.show()
+        self.addCleanup(self.page.close)
+        self.table = self.page.table
+        self.controls = self.page.player
+        # Exercise Qt's real media backend but never create QAudioOutput.
+        factory = patch("cohere_gui.audio_player._media_player", side_effect=QMediaPlayer)
+        self.create = factory.start()
+        self.addCleanup(factory.stop)
+        self.select(3)
+
+    def select(self, number):
+        start = 2 if number == 3 else 0
+        result = Transcript(self.path, "en", start + 1, [SubtitleLine(start, start + 0.9, "Test")], number)
+        self.page.add_transcript(result)
+        APP.processEvents()
+        return result
+
+    def click(self, row, column):
+        pos = self.table.visualItemRect(self.table.item(row, column)).center()
+        QTest.mouseClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+
+    def test_player_delivers_only_requested_tone_on_its_own_timeline(self):
+        for track in (3, 2, 1):
+            with self.subTest(track=track):
+                result = self.select(track)
+                self.assertIsNone(self.controls._player)
+                self.assertIsNone(self.controls._job)
+                self.assertIs(self.controls.transcript, result)
+                self.click(0, PLAY_COLUMN)
+                self.assertTrue(until(lambda: self.controls._loaded))
+                player = self.controls._player
+                self.assertIsNone(player.audioOutput())
+                self.assertEqual(len(player.audioTracks()), 1)
+                self.assertTrue(until(lambda: player.position() > result.lines[0].start * 1000))
+                self.controls.toggle.click()
+                self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.PausedState)
+                samples = qt_samples(player.sourceDevice().data())
+                self.assertEqual(len(samples), SAMPLING_RATE * result.duration)
+                self.assertFalse(samples[:-SAMPLING_RATE].any())
+                self.assertEqual(np.argmax(np.abs(np.fft.rfft(samples[-SAMPLING_RATE:]))), 220 * track)
+
+    def test_seek_pause_rate_end_and_switch(self):
+        p = self.controls
+        p.slider.setValue(2250)
+        self.assertEqual(self.table.active_row, 0)
+        self.create.assert_not_called()
+        p.toggle.click()
+        self.assertTrue(until(lambda: p._loaded))
+        p.toggle.click()
+        player = p._player
+        p.back.click()
+        self.assertEqual(player.position(), 0)
+        self.assertEqual(self.table.active_row, -1)
+        self.assertEqual(p.clock.text(), "00:00 / 00:03")
+        p.speed.setCurrentIndex(0)
+        self.assertAlmostEqual(player.playbackRate(), 0.75)
+        p.speed.setCurrentIndex(1)
+        self.assertAlmostEqual(player.playbackRate(), 1.0)
+        p.slider.setValue(2700)
+        self.assertEqual(player.position(), 2700)
+        p.toggle.click()
+        self.assertTrue(until(lambda: not p._playing))
+        self.assertEqual(p.slider.value(), 3000)
+        p.toggle.click()
+        self.assertTrue(until(lambda: 0 < player.position() < 2000))
+        self.page.add_transcript(Transcript("other.wav", "en", 5.0, []))
+        self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.StoppedState)
+        self.assertIsNone(p._player)
+        self.assertEqual(p.slider.value(), 0)
+        self.assertEqual(self.table.active_row, -1)
+
+    def test_late_preparation_cannot_start_after_switch_or_close(self):
+        with patch("cohere_gui.audio_player.AudioPreparation.start"):
+            p = self.controls
+            p.toggle.click()
+            first = p._job
+            self.select(2)
+            self.assertTrue(first.cancelled.is_set())
+            p.toggle.click()
+            second = p._job
+            first.ready.emit(review_wave(self.path, 3, Event()))
+            APP.processEvents()
+            self.assertIs(p._job, second)
+            self.page.close()
+            self.assertTrue(second.cancelled.is_set())
+            second.ready.emit(review_wave(self.path, 2, Event()))
+            APP.processEvents()
+            self.create.assert_not_called()
+
+    def test_time_edit_updates_highlight_and_jump_and_keeps_selection(self):
+        result = self.select(3)
+        result.lines.append(SubtitleLine(2.6, 2.9, "Second"))
+        self.page.add_transcript(result)
+        self.controls.seek(2050)
+        self.assertEqual(self.table.active_row, 0)
+        self.table.item(0, 0).setText("00:02.200")
+        self.assertEqual(self.table.active_row, -1)
+        self.table.selectRow(1)
+        self.click(0, PLAY_COLUMN)
+        self.assertEqual(self.controls.slider.value(), 2200)
+        self.assertEqual(self.table.currentRow(), 1)
+        self.assertEqual(self.table.active_row, 0)
+        self.assertTrue(until(lambda: self.controls._loaded))
+        self.controls.toggle.click()
+        self.click(1, 2)
+        pos = self.table.visualItemRect(self.table.item(1, 2)).center()
+        QTest.mouseDClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        editor = self.table.findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        editor.setText("In progress")
+        self.controls.seek(0)
+        self.controls.seek(2250)
+        self.assertEqual(editor.text(), "In progress")
+        self.assertEqual(self.table.currentRow(), 1)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        APP.processEvents()  # Qt queues the delegate's commit on Return.
+        self.assertEqual(result.lines[1].text, "In progress")
+
+    def test_missing_empty_or_remote_audio_never_falls_back(self):
+        for path, number in ((self.path, 4), (self.path, 2), (self.path + ".missing", 1),
+                             ("https://example.invalid/audio.wav", 1), ("//server/share/a.wav", 1)):
+            with self.subTest(path=path, number=number):
+                make_video(self.path, empty_track=2)
+                self.page.add_transcript(Transcript(path, "en", 1, [], number))
+                self.controls.toggle.click()
+                self.assertTrue(until(lambda: not self.controls._playing))
+                self.assertEqual(self.controls.message.text(), tr("player.unavailable"))
+                self.assertTrue(self.controls.message.isVisible())
+                self.create.assert_not_called()
+
+    def test_no_device_still_allows_edit_and_export(self):
+        self.create.side_effect = RuntimeError
+        self.controls.toggle.click()
+        self.assertTrue(until(lambda: not self.controls._playing))
+        self.assertEqual(self.controls.message.text(), tr("player.output"))
+        self.table.item(0, 2).setText("Edited")
+        exported = []
+        self.page.export_requested.connect(exported.extend)
+        self.page.export_current.click()
+        self.assertEqual(exported[0].lines[0].text, "Edited")
+
+    def test_active_row_scroll_and_back_on_a_long_timeline(self):
+        lines = [SubtitleLine(i, i + 1, "Test") for i in range(3000)]
+        self.page.add_transcript(Transcript("long.wav", "en", 3000, lines))
+        self.table.selectRow(0)
+        self.controls.slider.setValue(2950000)
+        self.controls.back.click()
+        APP.processEvents()
+        self.assertEqual(self.controls.clock.text(), "49:05 / 50:00")
+        self.assertEqual(self.table.active_row, 2945)
+        self.assertEqual(self.table.currentRow(), 0)
+        rect = self.table.visualItemRect(self.table.item(2945, 2))
+        self.assertTrue(self.table.viewport().rect().contains(rect.center()))
+        self.create.assert_not_called()
+
+    def test_backend_error_stops_playback_and_clears_highlight(self):
+        self.click(0, PLAY_COLUMN)
+        self.assertTrue(until(lambda: self.controls._loaded))
+        player = self.controls._player
+        player.errorOccurred.emit(QMediaPlayer.Error.ResourceError, "")
+        self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.StoppedState)
+        self.assertIsNone(self.controls._player)
+        self.assertEqual(self.table.active_row, -1)
+        self.assertTrue(self.controls.message.isVisible())
+
+    def test_changed_duration_cannot_play_or_start_a_different_track(self):
+        self.page.add_transcript(Transcript(self.path, "en", 3.0, [], 2))
+        self.controls.toggle.click()
+        self.assertTrue(until(lambda: not self.controls._playing))
+        self.assertEqual(self.controls.message.text(), tr("player.unavailable"))
+        self.create.assert_not_called()
+
+    def test_close_stops_a_playing_result(self):
+        self.controls.toggle.click()
+        self.assertTrue(until(lambda: self.controls._loaded))
+        player = self.controls._player
+        self.page.close()
+        self.assertEqual(player.playbackState(), QMediaPlayer.PlaybackState.StoppedState)
+        self.assertIsNone(self.controls._player)

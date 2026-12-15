@@ -52,6 +52,8 @@ Before the first transcription, open **Model → Local folder…** and select a 
 3. **Model** lets you switch models or use the CPU.
 4. **Settings** (gear, bottom left): interface language and light or dark theme.
 
+**Listen while reviewing (source version).** On **Results & export**, click ▶ beside a line to play from its current start time. Pause, go back five seconds, drag the slider or choose a speed (1× is normal). Double-click text or times to edit. The first play prepares the transcribed track in memory from the local file, including any initial delay. Keep the original file in place. Changing results stops playback. If the track or audio output is unavailable, you can still edit and export.
+
 **Audio tracks (source version).** On **Transcribe**, double-click a file or select it and click **Audio track…**. Choose one track per file. Track 1 is the first audio stream, even when video comes first. The picker shows titles and languages when available. Subtitles keep the selected track’s delay. **Start** fixes the choices for that batch. Profiles never store them. Removing and adding a file again restores track 1. If a track is missing or a file has no audio, the app reports the error and continues with the other files.
 
 **Local profiles (source version).** Choose the model or folder, device and precision on **Model**. On **Transcribe**, set the language, transcript style, silence detection and threshold, Chinese characters and content type. Use **Save as…** to name this combination. Select a profile before pressing **Start**. Switching profiles keeps your files, results, export options and app settings in place. Profile controls are locked during loading and transcription.

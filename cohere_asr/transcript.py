@@ -35,6 +35,7 @@ class Transcript:
     language: str
     duration: float
     lines: List[SubtitleLine]
+    audio_track: int = 1  # one-based among audio streams only
 
 
 @dataclass

@@ -5,21 +5,54 @@ import os
 from collections import Counter
 from typing import Dict, List
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QTableWidgetItem, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, PushButton, SwitchButton,
-                            TableWidget)
+                            TableWidget, themeColor)
 
 from cohere_asr.subtitle_writers import RENDERERS, SUBTITLE_FORMATS, WORD_TIMED_RENDERERS, ExportOptions
 from cohere_asr.transcript import SubtitleLine, Transcript
 
+from .audio_player import AudioPlayer
 from .i18n import tr
 from .settings import AppSettings
 from .time_text import format_time, parse_time
 from .widgets import FolderPicker, Page, option_row, select_by_data
 
 ENCODING_LABELS = {"utf-8": "results.encoding.utf8", "utf-8-sig": "results.encoding.utf8_bom"}
-START_COLUMN, END_COLUMN, TEXT_COLUMN = range(3)
+START_COLUMN, END_COLUMN, TEXT_COLUMN, PLAY_COLUMN = range(4)
+
+
+class ReviewTable(TableWidget):
+    """Paint playback separately so model changes never reset a live cell editor."""
+    play_row = Signal(int)
+    active_row = -1
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and index.column() == PLAY_COLUMN:
+            self.play_row.emit(index.row())
+            return
+        super().mousePressEvent(event)
+
+    def highlight(self, row):
+        if row == self.active_row:
+            return
+        self.active_row = row
+        self.viewport().update()
+        if row >= 0 and self.state() != QAbstractItemView.State.EditingState:
+            self.scrollToItem(self.item(row, TEXT_COLUMN))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.active_row >= 0:
+            color = themeColor()
+            color.setAlpha(52)
+            painter = QPainter(self.viewport())
+            painter.fillRect(0, self.rowViewportPosition(self.active_row), self.viewport().width(),
+                             self.rowHeight(self.active_row), color)
+            painter.end()
 
 
 class ResultsPage(Page):
@@ -44,16 +77,24 @@ class ResultsPage(Page):
 
         self.empty_label = BodyLabel(tr("results.empty"))
         rows.addWidget(self.empty_label)
-        self.table = TableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels([tr("results.col.start"), tr("results.col.end"), tr("results.col.text")])
+        self.player = AudioPlayer()
+        self.player.position_changed.connect(self._highlight_position)
+        rows.addWidget(self.player)
+        self.table = ReviewTable()
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels([tr("results.col.start"), tr("results.col.end"),
+                                              tr("results.col.text"), tr("player.play")])
+        self.table.horizontalHeader().setSectionResizeMode(PLAY_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(TEXT_COLUMN, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
-        self.table.setMinimumHeight(320)
+        self.table.setMinimumHeight(250)
+        self.table.play_row.connect(self._play_row)
         self.table.itemChanged.connect(self._on_cell_edited)
         rows.addWidget(self.table)
-        rows.addWidget(CaptionLabel(tr("results.edit_hint")))
+        hint = CaptionLabel(tr("results.edit_hint"))
+        hint.setWordWrap(True)
+        rows.addWidget(hint)
 
     def _build_export_card(self) -> None:
         rows = self.add_card()
@@ -130,7 +171,9 @@ class ResultsPage(Page):
         return self.transcripts[self.file_choice.currentData()].lines
 
     def _show_selected(self) -> None:
-        has_result = self.file_choice.currentData() in self.transcripts
+        transcript = self.transcripts.get(self.file_choice.currentData())
+        has_result = transcript is not None
+        self.player.select(transcript)
         self.table.setVisible(has_result)
         self.empty_label.setVisible(not has_result)
         self.export_current.setEnabled(has_result)
@@ -145,9 +188,30 @@ class ResultsPage(Page):
             self.table.setItem(row, START_COLUMN, QTableWidgetItem(format_time(line.start)))
             self.table.setItem(row, END_COLUMN, QTableWidgetItem(format_time(line.end)))
             self.table.setItem(row, TEXT_COLUMN, QTableWidgetItem(line.text))
+            play = QTableWidgetItem("▶")
+            play.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            play.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            play.setToolTip(tr("player.line"))
+            self.table.setItem(row, PLAY_COLUMN, play)
         self.table.blockSignals(False)
         self.table.resizeColumnToContents(START_COLUMN)
         self.table.resizeColumnToContents(END_COLUMN)
+
+    def _play_row(self, row):
+        self.player.play_at(round(self._shown_lines()[row].start * 1000))
+
+    def _highlight_position(self, ms):
+        transcript = self.player.transcript
+        if ms < 0 or transcript is None:
+            self.table.highlight(-1)
+        else:
+            row = next((i for i, line in enumerate(transcript.lines)
+                        if round(line.start * 1000) <= ms < round(line.end * 1000)), -1)
+            self.table.highlight(row)
+
+    def hideEvent(self, event):
+        self.player.stop()
+        super().hideEvent(event)
 
     def _on_cell_edited(self, item: QTableWidgetItem) -> None:
         """Write each edit straight into the transcript, so switching files or exporting keeps it."""
@@ -163,6 +227,7 @@ class ResultsPage(Page):
         self.table.blockSignals(True)
         item.setText(format_time(getattr(line, attribute)))  # normalised, or the old value back
         self.table.blockSignals(False)
+        self._highlight_position(self.player.slider.value())
 
     # --- settings ---------------------------------------------------------------------------------
 

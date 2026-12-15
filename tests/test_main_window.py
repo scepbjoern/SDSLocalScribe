@@ -677,6 +677,8 @@ class AudioTrackTest(WindowTestCase):
         self.assertEqual({path: result.lines[0].text for path, result in results.transcripts.items()},
                          {self.first: "660", self.second: "440", single: "220"})
         self.assertAlmostEqual(results.transcripts[self.first].lines[0].start, 2.0, places=3)
+        self.assertEqual({path: result.audio_track for path, result in results.transcripts.items()},
+                         {self.first: 3, self.second: 2, single: 1})
         select_by_data(results.file_choice, self.first)
         results.table.item(0, 2).setText("Edited")
         results.output_dir.set_folder(self.folder.name)
@@ -694,6 +696,23 @@ class AudioTrackTest(WindowTestCase):
 
 
 class ResultsChoiceTest(WindowTestCase):
+    def test_review_and_export_fit_with_navigation_open(self):
+        page = self.window.results_page
+        self.window.show()
+        self.window.navigationInterface.expand(useAni=False)
+        self.window.switchTo(page)
+        page.add_transcript(Transcript("example.mkv", "en", 3000, [SubtitleLine(2950, 2952, "Test")], 3))
+        # Wait for the page transition to finish before measuring window coordinates.
+        self.assertTrue(wait_until(lambda: page.isVisible() and page.y() == 0))
+        self.assertEqual((self.window.width(), self.window.height()), (1100, 820))
+        self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(page.verticalScrollBar().maximum(), 0)
+        for widget in (page.player.slider, page.player.speed, page.table, page.export_all):
+            self.assertTrue(widget.isVisible())
+            self.assertTrue(self.window.rect().contains(widget.mapTo(self.window, widget.rect().bottomRight())))
+        self.assertIsNone(page.player._job)
+        self.assertIsNone(page.player._player)
+
     def test_recordings_with_the_same_name_get_distinct_entries(self):
         first, second = os.path.join("day1", "talk.wav"), os.path.join("day2", "talk.wav")
         for path in (first, os.path.join("day1", "intro.wav"), second):

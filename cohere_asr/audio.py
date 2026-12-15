@@ -48,28 +48,36 @@ def audio_tracks(path: str) -> List[AudioTrack]:
 def load_audio(path: str, track: int = 1) -> np.ndarray:
     """Samples on the file's own timeline: a video whose sound starts late gets leading silence,
     so subtitle times match the picture."""
-    resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLING_RATE)
-    chunks = []
-    lead = 0.0
     with av.open(path) as container:
-        streams = container.streams.audio
-        if not 1 <= track <= len(streams):
-            raise AudioTrackError(track, len(streams))
-        stream = streams[track - 1]
-        try:
-            for index, frame in enumerate(_decodable_frames(container, stream)):
-                if index == 0:
-                    lead = _seconds_before_audio_starts(container, stream, frame)
-                chunks.extend(_resampled(resampler, frame))
-            chunks.extend(_resampled(resampler, None))  # flush what the resampler buffered
-        except av.error.FFmpegError as error:
-            raise AudioDecodeError(track) from error
-    # Decoded silence counts as audio. Padding for a delayed start does not.
-    if not any(chunk.size for chunk in chunks):
-        raise AudioDecodeError(track)
-    if lead > 0:
-        chunks.insert(0, np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32))
+        chunks = list(audio_chunks(container, track))
     return np.concatenate(chunks).astype(np.float32, copy=False)
+
+
+def audio_chunks(container, track: int):
+    """Share stream selection, resampling and timeline padding with local playback."""
+    streams = container.streams.audio
+    if not 1 <= track <= len(streams):
+        raise AudioTrackError(track, len(streams))
+    stream = streams[track - 1]
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLING_RATE)
+    decoded = False
+    try:
+        for index, frame in enumerate(_decodable_frames(container, stream)):
+            if index == 0:
+                lead = _seconds_before_audio_starts(container, stream, frame)
+                if lead > 0:
+                    yield np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32)
+            for chunk in _resampled(resampler, frame):
+                decoded |= bool(chunk.size)
+                yield chunk
+        for chunk in _resampled(resampler, None):  # flush what the resampler buffered
+            decoded |= bool(chunk.size)
+            yield chunk
+    except av.error.FFmpegError as error:
+        raise AudioDecodeError(track) from error
+    # Decoded silence counts as audio. Padding for a delayed start does not.
+    if not decoded:
+        raise AudioDecodeError(track)
 
 
 def _decodable_frames(container, stream):

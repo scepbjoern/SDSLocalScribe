@@ -160,4 +160,5 @@ def finished_transcript(path: str, duration: float, lines: List[SubtitleLine],
     language = request.language or guess_language_from_text(" ".join(line.text for line in lines))
     if language == "zh":
         lines = convert_lines(lines, request.chinese_script)
-    return Transcript(source_path=path, language=language, duration=duration, lines=lines)
+    return Transcript(source_path=path, language=language, duration=duration, lines=lines,
+                      audio_track=request.audio_tracks.get(path, 1))

@@ -262,6 +262,7 @@ class MainWindow(FluentWindow):
         self.switchTo(self.transcribe_page)
 
     def closeEvent(self, event) -> None:
+        self.results_page.player.stop()
         for page in self.pages:
             page.store_settings(self.settings)
         save_settings(self.settings, self.settings_file)
