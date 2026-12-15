@@ -38,7 +38,14 @@ class GeminiDialog(MessageBoxBase):
         self.viewLayout.addWidget(CaptionLabel(tr("gemini.manual")))
         self._build_templates()
 
-        self.viewLayout.addWidget(BodyLabel(tr("gemini.prompt")))
+        prompt_row = QHBoxLayout()
+        prompt_row.addWidget(BodyLabel(tr("gemini.prompt")))
+        prompt_row.addStretch()
+        if self.prompts is not None:
+            self.revert = PushButton(tr("profile.reset"))
+            self.revert.clicked.connect(self._load)
+            prompt_row.addWidget(self.revert)
+        self.viewLayout.addLayout(prompt_row)
         self.prompt = PlainTextEdit()
         self.prompt.setAccessibleName(tr("gemini.prompt"))
         self.prompt.setFixedHeight(100)
@@ -116,7 +123,9 @@ class GeminiDialog(MessageBoxBase):
     def _refresh(self):
         prompt = self.prompt.toPlainText()
         body = self.timed if self.timestamps.isChecked() else self.plain
-        self.preview.setPlainText(f"## {tr('gemini.prompt')}\n{prompt}\n\n## {tr('gemini.transcript')}\n{body}\n")
+        # Qt normalises non-breaking spaces and Unicode separators when reading the preview back.
+        self.package = f"## {tr('gemini.prompt')}\n{prompt}\n\n## {tr('gemini.transcript')}\n{body}\n"
+        self.preview.setPlainText(self.package)
         valid = bool(prompt.strip())
         self.save.setEnabled(valid)
         self.copy.setEnabled(valid)
@@ -124,7 +133,9 @@ class GeminiDialog(MessageBoxBase):
         if self.prompts is not None:
             name = self.choice.currentData()
             self.save_as.setEnabled(valid)
-            self.update_prompt.setEnabled(valid and bool(name) and self.prompts[name] != prompt)
+            modified = bool(name) and self.prompts[name] != prompt
+            self.revert.setEnabled(modified)
+            self.update_prompt.setEnabled(valid and modified)
             self.rename.setEnabled(bool(name))
             self.delete.setEnabled(bool(name))
 
@@ -177,7 +188,7 @@ class GeminiDialog(MessageBoxBase):
             self._persist({key: value for key, value in self.prompts.items() if key != name}, "")
 
     def _copy(self):
-        QApplication.clipboard().setText(self.preview.toPlainText())
+        QApplication.clipboard().setText(self.package)
         self.status.setText(tr("gemini.copied"))
 
     def _save_file(self):
@@ -190,7 +201,7 @@ class GeminiDialog(MessageBoxBase):
             target = plan_text_file(path)
             if target.expected.identity is not None and not self.may_replace([target.path]):
                 return
-            write_text_file(target, self.preview.toPlainText())
+            write_text_file(target, self.package)
         except InvalidExportName as error:
             self.status.setText(tr(f"names.{error}"))
             return

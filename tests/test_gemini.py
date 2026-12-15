@@ -163,20 +163,90 @@ class ManualExportTest(unittest.TestCase):
             dialog.save.click()
             self.assertTrue(target.read_text("utf-8") == dialog.preview.toPlainText())
 
-    def test_missing_empty_and_invalid_names(self):
+    def test_missing_and_empty_results(self):
         window = MainWindow(AppSettings(), self.settings)
         self.assertFalse(window.results_page.gemini.isEnabled())
         window.close()
         with patch.object(self.window, "_notify_error") as error, patch.object(GeminiDialog, "exec") as opening:
-            for template in ("{bad}", "x" * 248):
-                self.page.name_template = template
-                self.page.gemini.click()
-            self.assertEqual(error.call_count, 2)
-            self.page.name_template = None
             self.result.lines.clear()
             self.page.gemini.click()
             error.assert_called_with(tr("gemini.empty"))
             opening.assert_not_called()
+
+    def test_invalid_suggestions_allow_copy_and_separately_checked_save(self):
+        self.page.add_transcript(Transcript(self.source, "de", 8, [], audio_track=2, profile_name="CON"))
+        select_by_data(self.page.file_choice, self.result.key)
+        for index, pattern in enumerate(("{bad}", "{profile}", "x" * 248)):
+            with self.subTest(index=index):
+                self.page.name_template = pattern
+                dialog = self.open_dialog()
+                self.assertEqual(dialog.suggested_path, "")
+                dialog.copy.click()
+                self.assertEqual(self.clipboard.call_count, 1)
+                self.clipboard.reset_mock()
+                self.picker.return_value = (str(self.root / "NUL.txt"), "")
+                dialog.save.click()
+                self.assertEqual(dialog.status.text(), tr("names.reserved"))
+                self.assertEqual(self.picker.call_args.args[2], "")
+                target = self.root / f"safe-{index}.txt"
+                self.picker.return_value = (str(target), "")
+                dialog.save.click()
+                self.assertTrue(target.read_bytes() == dialog.package.encode("utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows path length")
+    def test_suffix_alone_exceeds_path_limit(self):
+        room = 259 - len(str(self.root / "x.txt").encode("utf-16-le")) // 2
+        self.page.name_template = "x" * (room + 1)
+        self.assertEqual(self.page.suggested_basename(self.result), self.page.name_template)
+        dialog = self.open_dialog()
+        self.assertEqual(dialog.suggested_path, "")
+        self.assertTrue(dialog.copy.isEnabled())
+        self.picker.return_value = (str(self.root / (self.page.name_template + "_gemini.txt")), "")
+        dialog.save.click()
+        self.assertEqual(dialog.status.text(), tr("names.path_length"))
+        target = self.root / "short.txt"
+        self.picker.return_value = (str(target), "")
+        dialog.save.click()
+        self.assertTrue(target.is_file())
+
+    def test_unicode_corrections_survive_preview_copy_and_file(self):
+        text = "Ä\u00a0B\u2028C\u2029D\u202fÖ"
+        self.page.table.item(0, 2).setText(text)
+        self.page.table.item(1, 2).setText("")
+        dialog = self.open_dialog()
+        with patch.object(dialog.preview, "setPlainText", wraps=dialog.preview.setPlainText) as preview:
+            dialog.prompt.setPlainText("Test")
+            for timed in (False, True):
+                dialog.timestamps.setChecked(timed)
+                prefix = "[0:00:02.000 – 0:00:04.000] " if timed else ""
+                expected = f"## Prompt\nTest\n\n## Transcript\n{prefix}{text}\n"
+                self.assertTrue(preview.call_args.args == (expected,))
+                dialog.copy.click()
+                self.assertTrue(self.clipboard.return_value.setText.call_args.args == (expected,))
+                self.clipboard.reset_mock()
+        target = self.root / "unicode.txt"
+        self.picker.return_value = (str(target), "")
+        dialog.save.click()
+        self.assertTrue(target.read_bytes() == expected.encode("utf-8"))
+
+    def test_revert_only_template_even_after_clearing_prompt(self):
+        dialog = self.open_dialog()
+        self.assertFalse(dialog.revert.isEnabled())
+        dialog.prompt.setPlainText("Übersicht")
+        with patch.object(dialog, "_ask_name", return_value="Einzige"):
+            dialog.save_as.click()
+        self.assertEqual(dialog.choice.count(), 1)
+        stored = self.store.read_bytes()
+        dialog.timestamps.click()
+        before = dialog.package
+        for draft in ("Entwurf", ""):
+            dialog.prompt.setPlainText(draft)
+            self.assertTrue(dialog.revert.isEnabled())
+            dialog.revert.click()
+            self.assertTrue(dialog.package == before)
+            self.assertFalse(dialog.revert.isEnabled())
+            self.assertFalse(dialog.update_prompt.isEnabled())
+            self.assertTrue(self.store.read_bytes() == stored)
 
     def test_templates_are_explicit_prompt_only_and_independent_of_settings(self):
         dialog = self.open_dialog()
@@ -260,7 +330,7 @@ class ManualExportTest(unittest.TestCase):
             fits = []
 
             def check():
-                for widget in (dialog.choice, dialog.delete, dialog.prompt, dialog.timestamps, dialog.preview,
+                for widget in (dialog.choice, dialog.delete, dialog.revert, dialog.prompt, dialog.timestamps, dialog.preview,
                                dialog.save, dialog.copy, dialog.cancelButton):
                     fits.append(widget.isVisible() and all(self.window.rect().contains(widget.mapTo(self.window, p))
                                                            for p in (widget.rect().topLeft(), widget.rect().bottomRight())))

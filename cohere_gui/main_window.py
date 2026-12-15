@@ -265,13 +265,10 @@ class MainWindow(FluentWindow):
             folder = page.output_dir.folder() or os.path.dirname(os.path.abspath(result.source_path))
             stem = page.suggested_basename(result) + "_gemini"
             check_export_stem(folder, stem)
-        except InvalidExportName as error:
-            self._notify_error(tr(f"names.{error}"), title=tr("names.title"))
-            return
-        except OSError:
-            self._notify_error(tr("names.inaccessible"))
-            return
-        path = os.path.join(folder, stem + ".txt")
+            path = os.path.join(folder, stem + ".txt")
+        except (ValueError, OSError):
+            # A suggestion also depends on other results. Validate the chosen target independently.
+            path = ""
         dialog = GeminiDialog(self, result, path, self.settings_file, self._may_replace)
         try:
             dialog.exec()
