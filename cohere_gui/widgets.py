@@ -69,10 +69,10 @@ class FolderPicker(QWidget):
         self.path.setPlaceholderText(placeholder)
         self.path.setMinimumWidth(340)
         self.path.setClearButtonEnabled(True)
-        browse = PushButton(tr("common.browse"))
-        browse.clicked.connect(self._browse)
+        self.browse = PushButton(tr("common.browse"))
+        self.browse.clicked.connect(self._browse)
         line.addWidget(self.path)
-        line.addWidget(browse)
+        line.addWidget(self.browse)
 
     def folder(self) -> str:
         return self.path.text().strip()

@@ -13,7 +13,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import Qt, QThread, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QPoint, QRect, Qt, QThread, QTimer, Signal  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QPushButton  # noqa: E402
 
@@ -157,6 +157,45 @@ class OpenOutputFolderTest(unittest.TestCase):
                 open_url.assert_called_once()
                 self.assertEqual(error.call_args.args[1], tr("results.folder_open_failed"))
         self.assertEqual(list(self.root.iterdir()), [regular_file])
+
+    def test_folder_controls_and_export_actions_fit_with_either_navigation_width(self, open_url):
+        chosen = self.root / "Ordner Ü"
+        chosen.mkdir()
+        for language in UI_LANGUAGES:
+            set_language(language)
+            window = self.make_window()
+            page = window.results_page
+            page.add_transcript(Transcript(str(self.root / "sample.wav"), "en", 1, [SubtitleLine(0, 1, "Test")]))
+            window.switchTo(page)
+            window.show()
+            window.navigationInterface.expand(useAni=False)
+            self.assertEqual((window.width(), window.height()), (1100, 820))
+
+            for expanded in (True, False):
+                with self.subTest(language=language, expanded=expanded):
+                    if not expanded:
+                        window.navigationInterface.toggle()
+                    QTest.qWait(400)
+                    self.assertEqual(window.navigationInterface.width() > 70, expanded)
+                    self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                    self.assertEqual(page.verticalScrollBar().maximum(), 0)
+                    viewport = page.viewport()
+                    for control in (page.output_dir.path, page.output_dir.browse, page.open_folder,
+                                    page.export_current, page.export_all, page.gemini, page.file_names):
+                        self.assertTrue(control.isVisible())
+                        rect = QRect(control.mapTo(viewport, QPoint()), control.size())
+                        self.assertTrue(viewport.rect().contains(rect), (control, rect, viewport.rect()))
+
+                    page.output_dir.path.clear()
+                    open_url.reset_mock()
+                    with mock.patch("cohere_gui.widgets.QFileDialog.getExistingDirectory",
+                                    return_value=str(chosen)) as browse:
+                        QTest.mouseClick(page.output_dir.browse, Qt.MouseButton.LeftButton)
+                    browse.assert_called_once()
+                    QTest.mouseClick(page.open_folder, Qt.MouseButton.LeftButton)
+                    open_url.assert_called_once()
+                    self.assertEqual(Path(open_url.call_args.args[0].toLocalFile()), chosen)
+            window.close()
 
 
 class SettingsLockTest(unittest.TestCase):

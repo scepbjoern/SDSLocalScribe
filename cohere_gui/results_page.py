@@ -8,7 +8,7 @@ from typing import Dict, List
 
 from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPainter
-from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView,
                                QTableWidgetItem, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, PushButton, SwitchButton,
                             TableWidget, themeColor)
@@ -154,6 +154,7 @@ class ResultsPage(Page):
 
     def _build_export_card(self) -> None:
         rows = self.add_card()
+        rows.setSpacing(6)
         formats = QWidget()
         format_line = QHBoxLayout(formats)
         format_line.setContentsMargins(0, 0, 0, 0)
@@ -168,6 +169,8 @@ class ResultsPage(Page):
         rows.addWidget(option_row(tr("results.word_timing"), self.word_timing, tr("results.word_timing.hint")))
 
         self.output_dir = FolderPicker(tr("results.output_dir.placeholder"))
+        self.output_dir.path.setMinimumWidth(145)
+        self.output_dir.path.setAccessibleName(tr("results.output_dir"))
         self.open_folder = PushButton(tr("results.open_folder"))
         self.output_dir.layout().addWidget(self.open_folder)
         self.open_folder.clicked.connect(self._open_output_folder)
@@ -179,19 +182,19 @@ class ResultsPage(Page):
             self.encoding.addItem(tr(label_key), userData=encoding)
         rows.addWidget(option_row(tr("results.encoding"), self.encoding))
 
-        actions = QHBoxLayout()
+        actions = QGridLayout()
+        actions.setVerticalSpacing(6)
         self.export_current = PrimaryPushButton(tr("results.export_current"))
         self.export_all = PushButton(tr("results.export_all"))
         self.export_current.clicked.connect(lambda: self._request_export(all_results=False))
         self.export_all.clicked.connect(lambda: self._request_export(all_results=True))
-        actions.addWidget(self.export_current)
-        actions.addWidget(self.export_all)
-        actions.addStretch(1)
+        actions.addWidget(self.export_current, 0, 0)
+        actions.addWidget(self.export_all, 0, 1)
         self.gemini = PushButton(tr("gemini.action"))
         self.gemini.clicked.connect(self._request_gemini)
-        actions.addWidget(self.gemini)
+        actions.addWidget(self.gemini, 1, 0)
         self.file_names = PushButton(tr("names.title"))
-        actions.addWidget(self.file_names)
+        actions.addWidget(self.file_names, 1, 1)
         rows.addLayout(actions)
 
     # --- transcripts ------------------------------------------------------------------------------
