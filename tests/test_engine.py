@@ -251,6 +251,25 @@ class TimecodeTest(unittest.TestCase):
 
 
 class LoadAudioTest(unittest.TestCase):
+    def test_audio_order_metadata_and_delayed_track(self):
+        from cohere_asr.audio import AudioTrack, AudioTrackError, audio_tracks, load_audio
+        from tests.synthetic_media import make_video
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tracks.mkv")
+            make_video(path)
+            self.assertEqual(audio_tracks(path), [AudioTrack(1, "", ""), AudioTrack(2, "Commentary", "eng"),
+                                                  AudioTrack(3, "Late", "")])
+            np.testing.assert_array_equal(load_audio(path), load_audio(path, 1))
+            for number, delay in ((1, 0), (2, 0), (3, 2)):
+                samples = load_audio(path, number)
+                self.assertEqual(len(samples), (delay + 1) * SAMPLING_RATE)
+                self.assertFalse(samples[:delay * SAMPLING_RATE].any())
+                spectrum = np.abs(np.fft.rfft(samples[-SAMPLING_RATE:]))
+                self.assertEqual(spectrum.argmax(), number * 220)
+            for number in (0, -1, 4):
+                with self.assertRaises(AudioTrackError):
+                    load_audio(path, number)
+
     def test_sound_that_starts_late_in_a_video_keeps_its_place(self):
         import av
         from cohere_asr.audio import load_audio
@@ -493,7 +512,7 @@ class SharedBatchesTest(unittest.TestCase):
             self.piece_seconds.append([piece.seconds for piece in pieces])
             return model.transcribe(pieces)
 
-        def fake_audio(path):
+        def fake_audio(path, track=1):
             if path == "broken.wav":
                 raise OSError("cannot read")
             return np.full(self.SECONDS[path] * SAMPLING_RATE, 0.1, dtype=np.float32)

@@ -90,7 +90,7 @@ class SharedBatches:
         self.events.file_started(index, path)
         try:
             self.events.stage_progress(index, Stage.READING_AUDIO, 0.0)
-            audio = load_audio(path)
+            audio = load_audio(path, track=self.request.audio_tracks.get(path, 1))
             self.events.stage_progress(index, Stage.READING_AUDIO, 1.0)
             pieces = split_into_pieces(audio, self.request.voice_detection, on_progress=lambda fraction: (
                 self.events.stage_progress(index, Stage.FINDING_SPEECH, fraction)))

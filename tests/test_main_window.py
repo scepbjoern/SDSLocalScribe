@@ -12,6 +12,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import QThread, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -21,14 +22,18 @@ from cohere_asr.model_ids import COHERE_MODEL_NAMES  # noqa: E402
 from cohere_asr.progress import Stage  # noqa: E402
 from cohere_asr.shared_batches import Cancelled  # noqa: E402
 from cohere_asr.subtitle_writers import WORD_TIMED_RENDERERS  # noqa: E402
-from cohere_asr.transcript import SubtitleLine, Transcript  # noqa: E402
+from cohere_asr.audio import SAMPLING_RATE  # noqa: E402
+from cohere_asr.transcriber import CohereTranscriber  # noqa: E402
+from cohere_asr.transcript import PieceTranscript, SubtitleLine, Transcript  # noqa: E402
 from cohere_gui.i18n import set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
 from cohere_gui.profile_bar import ProfileConfirmationDialog, ProfileNameDialog  # noqa: E402
 from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings  # noqa: E402
+from cohere_gui.transcribe_page import AudioTrackDialog  # noqa: E402
 from cohere_gui.widgets import select_by_data  # noqa: E402
 from cohere_gui.workers import TranscribeWorker  # noqa: E402
+from tests.synthetic_media import make_video  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 LOAD_SECONDS = 0.3
@@ -519,6 +524,146 @@ class StartFixesTheBatchTest(WindowTestCase):
         self.window.transcribe_page.file_list.clear()
         self.window.transcribe_page.add_paths([media])
         self.assertEqual([os.path.basename(path) for path in self.window.transcribe_page.paths()], ["a.wav", "b.mp3"])
+
+
+class ToneTranscriber(CohereTranscriber):
+    """Use the real worker, decoder and batcher. Recognize sine waves instead of speech."""
+    def __init__(self):
+        self.device = SimpleNamespace(type="cpu")
+        self.dtype = "torch.float32"
+
+    def _transcribe_batch(self, pieces, request):
+        results = []
+        for piece in pieces:
+            start = piece.start_seconds + np.argmax(np.abs(piece.samples) > 0.01) / SAMPLING_RATE
+            hz = np.argmax(np.abs(np.fft.rfft(piece.samples[-SAMPLING_RATE:])))
+            results.append(PieceTranscript([SubtitleLine(start, start + 0.5, str(hz))]))
+        return results
+
+
+class AudioTrackTest(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        self.page = self.window.transcribe_page
+        self.page.file_list.clear()
+        self.first = self.video("talk.mkv")
+        self.second = self.video("other/talk.mkv")
+        with mock.patch("cohere_gui.transcribe_page.audio_tracks") as probe:
+            self.page.add_paths([self.first, self.second, self.first])
+            probe.assert_not_called()
+
+    def video(self, name, count=3):
+        path = Path(self.folder.name, name)
+        path.parent.mkdir(exist_ok=True)
+        make_video(path, count)
+        return str(path)
+
+    def choose(self, row, number):
+        self.page.file_list.setCurrentRow(row)
+
+        def select(dialog):
+            dialog.tracks.setCurrentRow(number - 1)
+            return True
+
+        with mock.patch.object(AudioTrackDialog, "exec", select):
+            self.page.track_button.click()
+        self.assertEqual(self.page.file_list.item(row).track, number)
+
+    def test_selections_follow_entries_and_stay_out_of_profiles(self):
+        self.choose(0, 2)
+        self.choose(1, 3)
+        bar = self.window.profile_bar
+        with mock.patch.object(bar, "_ask_name", return_value="Test"):
+            bar.save_button.click()
+        self.page.language.setCurrentIndex(1)
+        bar.revert_button.click()
+        self.assertEqual(self.page.request().audio_tracks, {self.first: 2, self.second: 3})
+        self.page._remove_selected()
+        self.page.add_paths([self.second])
+        self.assertEqual(self.page.request().audio_tracks, {self.first: 2})
+        self.choose(0, 1)
+        self.assertFalse(self.page.request().audio_tracks)
+        self.choose(1, 2)
+        self.page.file_list.clear()
+        self.page.add_paths([self.second])
+        self.assertFalse(self.page.request().audio_tracks)
+        self.choose(0, 2)
+        self.window.close()
+        self.assertNotIn("talk.mkv", Path(self.window.settings_file).read_text("utf-8"))
+
+    def test_dialog_shows_real_streams_and_start_fits_the_default_window(self):
+        self.window.show()
+        APP.processEvents()
+        for widget in (self.window.profile_bar.choice, self.page.track_button, self.page.start_button):
+            self.assertTrue(widget.isVisible())
+            self.assertTrue(self.window.rect().contains(widget.mapTo(self.window, widget.rect().bottomRight())))
+        self.choose(0, 3)
+        shown = []
+
+        def cancel(dialog):
+            tracks = dialog.tracks
+            shown.append((tracks.currentRow(), [tracks.item(i).text() for i in range(tracks.count())]))
+            tracks.setCurrentRow(0)
+            return False
+
+        with mock.patch.object(AudioTrackDialog, "exec", cancel):
+            self.page.file_list.itemDoubleClicked.emit(self.page.file_list.item(0))
+        self.assertEqual(shown, [(2, ["Track 1", "Track 2 · Commentary · eng", "Track 3 · Late"])])
+        self.assertEqual(self.page.request().audio_tracks, {self.first: 3})
+
+    def test_missing_track_requires_a_new_selection(self):
+        self.choose(0, 3)
+        make_video(self.first, 1)
+        enabled = []
+
+        def inspect(dialog):
+            enabled.append(dialog.yesButton.isEnabled())
+            dialog.tracks.setCurrentRow(0)
+            enabled.append(dialog.yesButton.isEnabled())
+            return False
+
+        with mock.patch.object(AudioTrackDialog, "exec", inspect):
+            self.page.track_button.click()
+        self.assertEqual(enabled, [False, True])
+        self.assertEqual(self.page.request().audio_tracks, {self.first: 3})
+        self.choose(0, 1)
+        self.assertFalse(self.page.request().audio_tracks)
+
+    def test_start_freezes_tracks_and_skips_only_missing_audio(self):
+        changed = self.video("changed.mkv")
+        silent = self.video("silent.mkv", 0)
+        single = self.video("single.mkv", 1)
+        self.page.add_paths([changed, silent, single])
+        self.choose(0, 3)
+        self.choose(1, 2)
+        self.choose(2, 3)
+        make_video(changed, 1)
+        with mock.patch(__name__ + ".FakeTranscriber", ToneTranscriber):
+            self.press_start()
+            self.choose(0, 1)
+            self.page.file_list.clear()
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual((self.window.finished_count, self.window.failed_count), (3, 2))
+        self.assertIn(tr("transcribe.track_missing", number=3), self.page.log.toPlainText())
+        self.assertIn(tr("transcribe.no_audio"), self.page.log.toPlainText())
+        results = self.window.results_page
+        self.assertEqual({path: result.lines[0].text for path, result in results.transcripts.items()},
+                         {self.first: "660", self.second: "440", single: "220"})
+        self.assertAlmostEqual(results.transcripts[self.first].lines[0].start, 2.0, places=3)
+        select_by_data(results.file_choice, self.first)
+        results.table.item(0, 2).setText("Edited")
+        results.output_dir.set_folder(self.folder.name)
+        results.export_all.click()
+        exports = {p: p.read_text("utf-8") for p in Path(self.folder.name).glob("talk*.srt")}
+        self.assertEqual(len(exports), 2)
+        self.assertTrue(any("00:00:02,000" in text and "Edited" in text for text in exports.values()))
+        self.assertTrue(any("440" in text for text in exports.values()))
+        results.table.item(0, 2).setText("Changed again")
+        with mock.patch("cohere_gui.main_window.MessageBox") as confirm:
+            confirm.return_value.exec.return_value = False
+            results.export_current.click()
+            confirm.return_value.exec.assert_called_once()
+        self.assertEqual({p: p.read_text("utf-8") for p in exports}, exports)
 
 
 class ResultsChoiceTest(WindowTestCase):

@@ -2,6 +2,8 @@
 """Read any audio or video file as 16 kHz mono samples, the model's input."""
 
 import logging
+from dataclasses import dataclass
+from typing import List
 
 import av
 import numpy as np
@@ -11,16 +13,47 @@ SAMPLING_RATE = 16000
 log = logging.getLogger(__name__)
 
 
-def load_audio(path: str) -> np.ndarray:
+@dataclass(frozen=True)
+class AudioTrack:
+    number: int  # one-based among audio streams only
+    title: str
+    language: str
+
+
+class AudioTrackError(ValueError):
+    def __init__(self, number: int, count: int):
+        self.number = number
+        self.count = count
+        super().__init__(f"Audio track {number} is unavailable. Select a different track."
+                         if count else "This file has no audio tracks.")
+
+
+def audio_tracks(path: str) -> List[AudioTrack]:
+    """Inspect stream metadata only when the user asks to choose a track."""
+    with av.open(path) as container:
+        tracks = []
+        for number, stream in enumerate(container.streams.audio, 1):
+            title = stream.metadata.get("title", "").strip()
+            language = stream.metadata.get("language", "").strip()
+            tracks.append(AudioTrack(number, title, "" if language.lower() == "und" else language))
+        return tracks
+
+
+def load_audio(path: str, track: int = 1) -> np.ndarray:
     """Samples on the file's own timeline: a video whose sound starts late gets leading silence,
     so subtitle times match the picture."""
     resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLING_RATE)
     chunks = []
     with av.open(path) as container:
-        lead = _seconds_before_audio_starts(container)
-        if lead > 0:
-            chunks.append(np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32))
-        for frame in _decodable_frames(container):
+        streams = container.streams.audio
+        if not 1 <= track <= len(streams):
+            raise AudioTrackError(track, len(streams))
+        stream = streams[track - 1]
+        for index, frame in enumerate(_decodable_frames(container, stream)):
+            if index == 0:
+                lead = _seconds_before_audio_starts(container, stream, frame)
+                if lead > 0:
+                    chunks.append(np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32))
             chunks.extend(_resampled(resampler, frame))
         chunks.extend(_resampled(resampler, None))  # flush what the resampler buffered
     if not chunks:
@@ -28,11 +61,10 @@ def load_audio(path: str) -> np.ndarray:
     return np.concatenate(chunks).astype(np.float32, copy=False)
 
 
-def _decodable_frames(container):
+def _decodable_frames(container, stream):
     # Damaged data, or a tag the demuxer takes for audio (an APEv2 tag with a cover image at the end of
     # an MP3), is not the recording: it fails to decode, or a stray piece decodes as a frame in another
     # format than the audio's. Players skip both; failing the whole file over them would not.
-    stream = container.streams.audio[0]
     audio_format = None
     skipped = 0
     for packet in container.demux(stream):
@@ -55,11 +87,14 @@ def _format_of(frame) -> tuple:
     return frame.sample_rate, frame.layout.name
 
 
-def _seconds_before_audio_starts(container) -> float:
-    stream = container.streams.audio[0]
-    if stream.start_time is None or container.start_time is None:
+def _seconds_before_audio_starts(container, stream, frame) -> float:
+    if container.start_time is None:
         return 0.0
-    return float(stream.start_time * stream.time_base) - container.start_time / av.time_base
+    # A late Matroska track may have no start timestamp during the initial probe.
+    start = frame.time
+    if start is None and stream.start_time is not None:
+        start = float(stream.start_time * stream.time_base)
+    return start - container.start_time / av.time_base if start is not None else 0.0
 
 
 def _resampled(resampler: av.AudioResampler, frame) -> list:

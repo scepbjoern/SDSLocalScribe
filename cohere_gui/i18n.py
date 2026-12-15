@@ -142,6 +142,28 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "transcribe.add_folder": {"zh_TW": "加入資料夾", "zh_CN": "添加文件夹", "en": "Add folder"},
     "transcribe.remove": {"zh_TW": "移除選取", "zh_CN": "移除所选", "en": "Remove selected"},
     "transcribe.clear": {"zh_TW": "清空", "zh_CN": "清空", "en": "Clear"},
+    "transcribe.choose_track": {"zh_TW": "選擇音軌…", "zh_CN": "选择音轨…", "en": "Audio track…"},
+    "transcribe.track": {"zh_TW": "音軌 {number}", "zh_CN": "音轨 {number}", "en": "Track {number}"},
+    "transcribe.select_one": {
+        "zh_TW": "請先選取一個檔案，或按兩下檔案以選擇音軌。",
+        "zh_CN": "请先选择一个文件，或双击文件选择音轨。",
+        "en": "Select one file or double-click it to choose an audio track.",
+    },
+    "transcribe.probe_failed": {
+        "zh_TW": "無法讀取音軌。請確認檔案可以開啟。",
+        "zh_CN": "无法读取音轨。请确认文件可以打开。",
+        "en": "Could not read the audio tracks. Check that the file can be opened.",
+    },
+    "transcribe.no_audio": {
+        "zh_TW": "此檔案沒有音軌。",
+        "zh_CN": "此文件没有音轨。",
+        "en": "This file has no audio tracks.",
+    },
+    "transcribe.track_missing": {
+        "zh_TW": "找不到音軌 {number}。請選擇其他音軌。",
+        "zh_CN": "找不到音轨 {number}。请选择其他音轨。",
+        "en": "Audio track {number} is unavailable. Select a different track.",
+    },
     "transcribe.file_filter": {"zh_TW": "音訊與影片", "zh_CN": "音频与视频", "en": "Audio and video"},
     "transcribe.language": {"zh_TW": "語言", "zh_CN": "语言", "en": "Language"},
     "transcribe.language.auto": {"zh_TW": "自動偵測", "zh_CN": "自动检测", "en": "Detect automatically"},

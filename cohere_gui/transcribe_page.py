@@ -2,13 +2,16 @@
 """Pick files and options, then run and follow the transcription."""
 
 import os
+from html import escape
 from typing import List
 
+from av.error import FFmpegError
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QSizePolicy
-from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, DoubleSpinBox, ListWidget, PlainTextEdit, PrimaryPushButton,
-                            ProgressBar, PushButton, SwitchButton)
+from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidgetItem, QSizePolicy
+from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, DoubleSpinBox, InfoBar, ListWidget, MessageBoxBase,
+                            PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, SwitchButton)
 
+from cohere_asr.audio import AudioTrack, audio_tracks
 from cohere_asr.chinese_script import ChineseScript
 from cohere_asr.languages import LANGUAGE_NAMES
 from cohere_asr.progress import Stage
@@ -40,6 +43,47 @@ LINE_STYLE_LABELS = {
 }
 
 
+class MediaItem(QListWidgetItem):
+    """The selection belongs to this list entry and expires when it is removed."""
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = path
+        self.setToolTip(f"<span>{escape(path)}</span>")
+        self.set_track(1)
+
+    def set_track(self, number: int) -> None:
+        self.track = number
+        self.setText(f"{tr('transcribe.track', number=number)}   ·   {self.path}")
+
+
+class AudioTrackDialog(MessageBoxBase):
+    def __init__(self, parent, item: MediaItem, tracks: List[AudioTrack]):
+        super().__init__(parent)
+        self.viewLayout.addWidget(BodyLabel(tr("transcribe.choose_track")))
+        source = CaptionLabel()
+        source.setTextFormat(Qt.TextFormat.PlainText)
+        source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, 460))
+        source.setToolTip(item.toolTip())
+        self.viewLayout.addWidget(source)
+        self.tracks = ListWidget()
+        self.tracks.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tracks.setFixedSize(460, 210)
+        for track in tracks:
+            parts = (tr("transcribe.track", number=track.number), track.title, track.language)
+            label = " · ".join(part for part in parts if part)
+            entry = QListWidgetItem(label, self.tracks)
+            entry.setToolTip(f"<span>{escape(label)}</span>")
+        self.viewLayout.addWidget(self.tracks)
+        if item.track > len(tracks):
+            self.viewLayout.addWidget(CaptionLabel(tr("transcribe.track_missing", number=item.track)))
+        else:
+            self.tracks.setCurrentRow(item.track - 1)
+        self.yesButton.setEnabled(bool(self.tracks.selectedItems()))
+        self.tracks.itemSelectionChanged.connect(lambda: self.yesButton.setEnabled(bool(self.tracks.selectedItems())))
+        self.tracks.itemDoubleClicked.connect(self.accept)
+
+
 class TranscribePage(Page):
     start_requested = Signal()
     cancel_requested = Signal()
@@ -61,9 +105,12 @@ class TranscribePage(Page):
         self.file_list.setMinimumHeight(150)
         # Use the minimum on short screens so Start still fits below the profile bar.
         self.file_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.file_list.itemDoubleClicked.connect(self._choose_track)
         rows.addWidget(self.file_list)
 
         buttons = QHBoxLayout()
+        self.track_button = PushButton(tr("transcribe.choose_track"))
+        self.track_button.clicked.connect(self._choose_selected_track)
         for label, action in (("transcribe.add_files", self._add_files),
                               ("transcribe.add_folder", self._add_folder),
                               ("transcribe.remove", self._remove_selected),
@@ -72,6 +119,7 @@ class TranscribePage(Page):
             button.clicked.connect(action)
             buttons.addWidget(button)
         buttons.addStretch(1)
+        buttons.addWidget(self.track_button)
         rows.addLayout(buttons)
 
     def _build_options_card(self) -> None:
@@ -132,8 +180,11 @@ class TranscribePage(Page):
 
     # --- files ------------------------------------------------------------------------------------
 
+    def _items(self) -> List[MediaItem]:
+        return [self.file_list.item(row) for row in range(self.file_list.count())]
+
     def paths(self) -> List[str]:
-        return [self.file_list.item(row).text() for row in range(self.file_list.count())]
+        return [item.path for item in self._items()]
 
     def add_paths(self, paths: List[str]) -> None:
         """Add media files; a folder adds the media files directly inside it."""
@@ -141,8 +192,29 @@ class TranscribePage(Page):
         for path in _with_folders_opened(paths):
             path = os.path.normpath(path)
             if path not in existing and path.lower().endswith(MEDIA_EXTENSIONS):
-                self.file_list.addItem(path)
+                self.file_list.addItem(MediaItem(path))
                 existing.add(path)
+
+    def _choose_selected_track(self) -> None:
+        items = self._items() if self.file_list.count() == 1 else self.file_list.selectedItems()
+        if len(items) != 1:
+            InfoBar.info(tr("transcribe.choose_track"), tr("transcribe.select_one"), parent=self.window())
+            return
+        self._choose_track(items[0])
+
+    def _choose_track(self, item: MediaItem) -> None:
+        try:
+            tracks = audio_tracks(item.path)
+        except (FFmpegError, OSError, ValueError):
+            InfoBar.error(tr("transcribe.choose_track"), tr("transcribe.probe_failed"), parent=self.window())
+            return
+        if not tracks:
+            InfoBar.error(tr("transcribe.choose_track"), tr("transcribe.no_audio"), parent=self.window())
+            return
+        dialog = AudioTrackDialog(self.window(), item, tracks)
+        if dialog.exec() and dialog.tracks.selectedItems():
+            item.set_track(dialog.tracks.currentRow() + 1)
+        dialog.deleteLater()
 
     def _add_files(self) -> None:
         pattern = " ".join(f"*{extension}" for extension in MEDIA_EXTENSIONS)
@@ -165,6 +237,7 @@ class TranscribePage(Page):
         voice_detection = (VoiceDetection(threshold=round(self.voice_threshold.value(), 2))
                            if self.use_voice_detection.isChecked() else None)
         return TranscriptionRequest(
+            audio_tracks={item.path: item.track for item in self._items() if item.track != 1},
             language=self.language.currentData() or None,
             transcript_mode=self.mode.currentData(),
             voice_detection=voice_detection,
