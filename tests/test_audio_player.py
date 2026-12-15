@@ -4,20 +4,26 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import av
 import numpy as np
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 from PySide6.QtMultimedia import QAudioDecoder, QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from cohere_asr.audio import SAMPLING_RATE
-from cohere_asr.transcript import SubtitleLine, Transcript
+from cohere_asr.audio import SAMPLING_RATE, load_audio
+from cohere_asr.request import TranscriptionRequest
+from cohere_asr.shared_batches import SharedBatches
+from cohere_asr.subtitle_writers import ExportOptions, RENDERERS, WORD_TIMED_RENDERERS, write_subtitles
+from cohere_asr.transcript import PieceTranscript, SubtitleLine, Transcript
 from cohere_gui.i18n import set_language, tr
 from cohere_gui.results_page import PLAY_COLUMN, ResultsPage
 from cohere_gui.review_audio import review_wave
@@ -60,7 +66,7 @@ class ReviewAudioTest(unittest.TestCase):
         set_language("en")
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = str(Path(folder.name, "tracks.mkv"))
+        self.path = str(Path(folder.name, "Zürich 音軌.mkv"))
         make_video(self.path)
         self.page = ResultsPage()
         self.page.resize(900, 800)
@@ -76,7 +82,8 @@ class ReviewAudioTest(unittest.TestCase):
 
     def select(self, number):
         start = 2 if number == 3 else 0
-        result = Transcript(self.path, "en", start + 1, [SubtitleLine(start, start + 0.9, "Test")], number)
+        digest = sha256(load_audio(self.path, number)).digest()
+        result = Transcript(self.path, "en", start + 1, [SubtitleLine(start, start + 0.9, "Test")], number, digest)
         self.page.add_transcript(result)
         APP.processEvents()
         return result
@@ -144,12 +151,12 @@ class ReviewAudioTest(unittest.TestCase):
             self.assertTrue(first.cancelled.is_set())
             p.toggle.click()
             second = p._job
-            first.ready.emit(review_wave(self.path, 3, Event()))
+            first.ready.emit(review_wave(self.path, 3, Event(), first.digest), False)
             APP.processEvents()
             self.assertIs(p._job, second)
             self.page.close()
             self.assertTrue(second.cancelled.is_set())
-            second.ready.emit(review_wave(self.path, 2, Event()))
+            second.ready.emit(review_wave(self.path, 2, Event(), second.digest), False)
             APP.processEvents()
             self.create.assert_not_called()
 
@@ -187,7 +194,7 @@ class ReviewAudioTest(unittest.TestCase):
                              ("https://example.invalid/audio.wav", 1), ("//server/share/a.wav", 1)):
             with self.subTest(path=path, number=number):
                 make_video(self.path, empty_track=2)
-                self.page.add_transcript(Transcript(path, "en", 1, [], number))
+                self.page.add_transcript(Transcript(path, "en", 1, [], number, b"synthetic"))
                 self.controls.toggle.click()
                 self.assertTrue(until(lambda: not self.controls._playing))
                 self.assertEqual(self.controls.message.text(), tr("player.unavailable"))
@@ -230,11 +237,110 @@ class ReviewAudioTest(unittest.TestCase):
         self.assertTrue(self.controls.message.isVisible())
 
     def test_changed_duration_cannot_play_or_start_a_different_track(self):
-        self.page.add_transcript(Transcript(self.path, "en", 3.0, [], 2))
+        digest = sha256(load_audio(self.path, 2)).digest()
+        self.page.add_transcript(Transcript(self.path, "en", 3.0, [], 2, digest))
         self.controls.toggle.click()
+        self.assertTrue(until(lambda: not self.controls._playing))
+        self.assertEqual(self.controls.message.text(), tr("player.changed"))
+        self.create.assert_not_called()
+
+    def test_same_length_replacement_is_rejected_on_new_preparation(self):
+        events = Mock()
+        events.cancel_requested.return_value = False
+        request = TranscriptionRequest(language="en", audio_tracks={self.path: 3})
+        line = SubtitleLine(2.0, 2.8, "Sample")
+        with patch("av.open", wraps=av.open) as opened:
+            SharedBatches(lambda pieces: [PieceTranscript([line])], request, events, 1).run([self.path])
+            self.assertEqual(opened.call_count, 1)
+        result = events.file_done.call_args.args[1]
+        self.assertNotIn("audio_digest", repr(result))
+        self.assertEqual(result.audio_digest, sha256(load_audio(self.path, 3)).digest())
+        self.page.add_transcript(result)
+        self.click(0, PLAY_COLUMN)
+        self.assertTrue(until(lambda: self.controls._loaded))
+        self.controls.stop()
+        self.create.reset_mock()
+        make_video(self.path, silent_track=3)
+        self.assertEqual(len(load_audio(self.path, 3)), result.duration * SAMPLING_RATE)
+        with patch("av.open", wraps=av.open) as opened:
+            self.click(0, PLAY_COLUMN)
+            self.assertTrue(until(lambda: not self.controls._playing))
+            self.assertEqual(opened.call_count, 1)
+        self.create.assert_not_called()
+        self.assertEqual(self.controls.message.text(), tr("player.changed"))
+        self.table.item(0, 2).setText("Änderung 音軌")
+        exported = []
+        self.page.export_requested.connect(exported.extend)
+        self.page.export_current.click()
+        self.assertIs(exported[0], result)
+        self.assertEqual(exported[0].lines[0].text, "Änderung 音軌")
+        for renderers in (RENDERERS, WORD_TIMED_RENDERERS):
+            files = write_subtitles(exported, ExportOptions(list(renderers), renderers=renderers))
+            for filename, render in zip(files, renderers.values()):
+                expected = render(replace(result, audio_digest=b""))
+                self.assertEqual(Path(filename).read_text(encoding="utf-8"), expected)
+
+    def test_missing_digest_cannot_bypass_the_audio_check(self):
+        self.page.add_transcript(replace(self.controls.transcript, audio_digest=b""))
+        self.click(0, PLAY_COLUMN)
         self.assertTrue(until(lambda: not self.controls._playing))
         self.assertEqual(self.controls.message.text(), tr("player.unavailable"))
         self.create.assert_not_called()
+
+    def begin_edit(self, text):
+        self.click(0, 2)
+        pos = self.table.visualItemRect(self.table.item(0, 2)).center()
+        QTest.mouseDClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        editor = self.table.findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        editor.setText(text)
+        return editor
+
+    def test_another_result_does_not_interrupt_an_active_edit(self):
+        result = self.controls.transcript
+        text = "Zürich – 校對 🎧"
+        editor = self.begin_edit(text)
+        other = Transcript(str(Path(self.path).parent / "other" / Path(self.path).name), "en", 1.0,
+                           [SubtitleLine(0, 1, "Second")], 2)
+        self.page.add_transcript(other)
+        APP.processEvents()
+        self.assertIs(self.controls.transcript, result)
+        self.assertEqual(self.page.file_choice.currentData(), self.path)
+        self.assertEqual(self.page.file_choice.count(), 2)
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(editor.text(), text)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        APP.processEvents()
+        self.page.file_choice.setCurrentIndex(1)
+        self.assertEqual(other.lines[0].text, "Second")
+        self.page.file_choice.setCurrentIndex(0)
+        self.assertEqual(result.lines[0].text, text)
+        self.assertEqual(self.table.item(0, 2).text(), text)
+
+    def test_replacing_an_entry_commits_to_the_previous_transcript_only(self):
+        previous = self.controls.transcript
+        self.begin_edit("Grüezi")
+        replacement = self.select(2)
+        self.assertEqual(previous.lines[0].text, "Grüezi")
+        self.assertEqual(replacement.lines[0].text, "Test")
+        self.assertIs(self.controls.transcript, replacement)
+        self.assertFalse(self.table.is_editing())
+
+    def test_follow_resumes_when_the_editor_closes_without_another_tick(self):
+        lines = [SubtitleLine(i, i + 1, "Test") for i in range(60)]
+        self.page.add_transcript(Transcript("long.wav", "en", 60, lines))
+        APP.processEvents()
+        editor = self.begin_edit("Änderung")
+        self.controls.seek(58000)
+        self.assertEqual(self.table.active_row, 58)
+        self.assertEqual(self.table.verticalScrollBar().value(), 0)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        APP.processEvents()
+        rect = self.table.visualItemRect(self.table.item(58, 2))
+        self.assertTrue(self.table.viewport().rect().contains(rect.center()))
+        self.assertEqual(self.table.currentRow(), 0)
+        self.assertTrue(self.table.item(0, 2).isSelected())
+        self.assertEqual(lines[0].text, "Änderung")
 
     def test_close_stops_a_playing_result(self):
         self.controls.toggle.click()

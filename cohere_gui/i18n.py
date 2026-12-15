@@ -267,6 +267,11 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "zh_TW": "這一行的開始時間超出音訊範圍。", "zh_CN": "这一行的开始时间超出音频范围。",
         "en": "This line starts outside the audio.",
     },
+    "player.changed": {
+        "zh_TW": "音訊已變更。請還原原始檔案或重新轉錄。仍可編輯及匯出。",
+        "zh_CN": "音频已更改。请恢复原文件或重新转录。仍可编辑和导出。",
+        "en": "Audio has changed. Restore the original file or transcribe again. You can still edit and export.",
+    },
     "player.unavailable": {
         "zh_TW": "無法播放。請檢查本機檔案及所選音軌。仍可編輯及匯出。",
         "zh_CN": "无法播放。请检查本地文件及所选音轨。仍可编辑和导出。",

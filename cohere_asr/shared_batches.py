@@ -11,6 +11,7 @@ so it goes back in the queue as two halves.
 
 from collections import deque
 from dataclasses import dataclass, field
+from hashlib import sha256
 from typing import Callable, Deque, Dict, List, Optional
 
 from .audio import SAMPLING_RATE, load_audio
@@ -44,6 +45,7 @@ class _OpenFile:
     duration: float
     speech_seconds: float
     pieces_waiting: int
+    audio_digest: bytes = field(repr=False)
     lines_by_start: Dict[float, List[SubtitleLine]] = field(default_factory=dict)
     seconds_done: float = 0.0
     failed: bool = False
@@ -91,13 +93,15 @@ class SharedBatches:
         try:
             self.events.stage_progress(index, Stage.READING_AUDIO, 0.0)
             audio = load_audio(path, track=self.request.audio_tracks.get(path, 1))
+            # Hash the decoded timeline before any speech detection or chunking.
+            audio_digest = sha256(audio).digest()
             self.events.stage_progress(index, Stage.READING_AUDIO, 1.0)
             pieces = split_into_pieces(audio, self.request.voice_detection, on_progress=lambda fraction: (
                 self.events.stage_progress(index, Stage.FINDING_SPEECH, fraction)))
         except Exception as error:  # one unreadable file must not stop the rest
             self.events.file_failed(index, path, error)
             return None
-        opened = _OpenFile(index, path, len(audio) / SAMPLING_RATE,
+        opened = _OpenFile(index, path, len(audio) / SAMPLING_RATE, audio_digest=audio_digest,
                            speech_seconds=sum(piece.seconds for piece in pieces), pieces_waiting=len(pieces))
         self.queue.extend(_QueuedPiece(opened, piece) for piece in pieces)
         return opened
@@ -139,7 +143,8 @@ class SharedBatches:
 
     def _finish(self, opened: _OpenFile) -> None:
         try:
-            transcript = finished_transcript(opened.path, opened.duration, opened.lines(), self.request)
+            transcript = finished_transcript(opened.path, opened.duration, opened.lines(), self.request,
+                                             opened.audio_digest)
         except Exception as error:  # one file's failure must not stop the rest
             self.events.file_failed(opened.index, opened.path, error)
             return
@@ -156,9 +161,9 @@ class SharedBatches:
 
 
 def finished_transcript(path: str, duration: float, lines: List[SubtitleLine],
-                        request: TranscriptionRequest) -> Transcript:
+                        request: TranscriptionRequest, audio_digest: bytes) -> Transcript:
     language = request.language or guess_language_from_text(" ".join(line.text for line in lines))
     if language == "zh":
         lines = convert_lines(lines, request.chinese_script)
     return Transcript(source_path=path, language=language, duration=duration, lines=lines,
-                      audio_track=request.audio_tracks.get(path, 1))
+                      audio_track=request.audio_tracks.get(path, 1), audio_digest=audio_digest)

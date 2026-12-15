@@ -7,7 +7,8 @@ from typing import Dict, List
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QTableWidgetItem, QWidget
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QHBoxLayout, QHeaderView,
+                               QTableWidgetItem, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, PushButton, SwitchButton,
                             TableWidget, themeColor)
 
@@ -41,8 +42,25 @@ class ReviewTable(TableWidget):
             return
         self.active_row = row
         self.viewport().update()
-        if row >= 0 and self.state() != QAbstractItemView.State.EditingState:
-            self.scrollToItem(self.item(row, TEXT_COLUMN))
+        self._follow_active_row()
+
+    def is_editing(self):
+        return self.state() == QAbstractItemView.State.EditingState
+
+    def _follow_active_row(self):
+        if self.active_row >= 0 and not self.is_editing():
+            self.scrollToItem(self.item(self.active_row, TEXT_COLUMN))
+
+    def closeEditor(self, editor, hint):
+        super().closeEditor(editor, hint)
+        # Playback may have crossed several rows without another position change to come.
+        self._follow_active_row()
+
+    def commit_current_edit(self):
+        editor = self.indexWidget(self.currentIndex())
+        if editor is not None:
+            self.commitData(editor)
+            self.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -133,12 +151,21 @@ class ResultsPage(Page):
 
     def add_transcript(self, transcript: Transcript) -> None:
         path = transcript.source_path
+        editing = self.table.is_editing()
+        replacing_current = path == self.file_choice.currentData()
+        if editing and replacing_current:
+            # A new run of the same source replaces its entry. Commit to the old result first.
+            self.table.commit_current_edit()
         if path not in self.transcripts:
             self.file_choice.addItem(path, userData=path)
         self.transcripts[path] = transcript
         self._label_file_choices()
-        select_by_data(self.file_choice, path)
-        self._show_selected()
+        if editing and not replacing_current:
+            return  # Keep the editor, its selection and playback on the current result.
+        if path == self.file_choice.currentData():
+            self._show_selected()
+        else:
+            select_by_data(self.file_choice, path)
 
     def all_transcripts(self) -> List[Transcript]:
         return list(self.transcripts.values())

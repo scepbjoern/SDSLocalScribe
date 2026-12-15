@@ -142,13 +142,13 @@ class AudioPlayer(QWidget):
             self._job.ready.connect(self._prepared, Qt.ConnectionType.QueuedConnection)
             self._job.start()
 
-    @Slot("QByteArray")
-    def _prepared(self, data):
+    @Slot("QByteArray", bool)
+    def _prepared(self, data, changed):
         if self._job is None or self.sender() is not self._job:
             return
         self._job = None
         if data.isEmpty():
-            self._fail()
+            self._fail("player.changed" if changed else "player.unavailable")
             return
         try:
             player = self._player = _media_player(self)

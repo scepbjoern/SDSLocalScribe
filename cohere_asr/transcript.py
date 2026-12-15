@@ -36,6 +36,7 @@ class Transcript:
     duration: float
     lines: List[SubtitleLine]
     audio_track: int = 1  # one-based among audio streams only
+    audio_digest: bytes = field(default=b"", repr=False, compare=False)  # in-memory playback check
 
 
 @dataclass
