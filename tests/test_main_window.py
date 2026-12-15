@@ -15,6 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QThread, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+import CohereTranscribeGUI as gui  # noqa: E402
 import cohere_gui.model_session as model_session  # noqa: E402
 from cohere_asr.model_ids import COHERE_MODEL_NAMES  # noqa: E402
 from cohere_asr.progress import Stage  # noqa: E402
@@ -24,7 +25,7 @@ from cohere_asr.transcript import SubtitleLine, Transcript  # noqa: E402
 from cohere_gui.i18n import set_language, tr  # noqa: E402
 from cohere_gui.main_window import MainWindow  # noqa: E402
 from cohere_gui.model_page import LOCAL_FOLDER_CHOICE  # noqa: E402
-from cohere_gui.profile_bar import ProfileNameDialog  # noqa: E402
+from cohere_gui.profile_bar import ProfileConfirmationDialog, ProfileNameDialog  # noqa: E402
 from cohere_gui.settings import AppSettings, LanguageProfile, load_settings, save_settings  # noqa: E402
 from cohere_gui.widgets import select_by_data  # noqa: E402
 from cohere_gui.workers import TranscribeWorker  # noqa: E402
@@ -75,6 +76,44 @@ def make_model_folder(root):
     for name in ("model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json",
                  "alignment_tokenizer/tokenizer.json", "alignment_tokenizer/tokenizer_config.json"):
         (root / name).touch()
+
+
+class SettingsLockTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(set_language, "en")
+
+    @mock.patch.object(gui.QMessageBox, "warning")
+    def test_second_start_cannot_edit_same_file_but_other_files_and_restart_work(self, warning):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "profiles", "settings.json")
+            other = os.path.join(folder, "profiles", "other.json")
+            saved = AppSettings(profiles={"Zürich": LanguageProfile(language="de")})
+
+            def first_window(app, settings_file):
+                with mock.patch.object(gui, "_run_window", return_value=0) as another:
+                    self.assertEqual(gui._run_with_settings(app, settings_file), 1)
+                    another.assert_not_called()
+                    warning.assert_called_once_with(None, tr("app.title"), tr("app.settings_busy"))
+                    self.assertEqual(gui._run_with_settings(app, other), 0)
+                    another.assert_called_once_with(app, other)
+                save_settings(saved, settings_file)
+                return 0
+
+            with mock.patch.object(gui, "_run_window", side_effect=first_window):
+                self.assertEqual(gui._run_with_settings(APP, path), 0)
+            with mock.patch.object(gui, "_run_window", return_value=0) as restart:
+                self.assertEqual(gui._run_with_settings(APP, path), 0)
+                restart.assert_called_once_with(APP, path)
+            self.assertEqual(load_settings(path), saved)
+
+    @mock.patch.object(gui.QMessageBox, "warning")
+    def test_failure_to_create_lock_directory_prevents_an_unprotected_start(self, warning):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gui, "_run_window") as run:
+            blocked = Path(folder, "file")
+            blocked.touch()
+            self.assertEqual(gui._run_with_settings(APP, str(blocked / "settings.json")), 1)
+            run.assert_not_called()
+            warning.assert_called_once_with(None, tr("app.title"), tr("app.settings_lock_failed"))
 
 
 class WindowTestCase(unittest.TestCase):
@@ -302,12 +341,40 @@ class ProfilesTest(WindowTestCase):
 
     def test_name_dialog_rejects_blanks_and_equivalent_names(self):
         dialog = ProfileNameDialog(self.window, self.bar.profiles, "東京")
-        for name in ("  ", " ZÜRICH ", "zu\u0308rich", "a\nb"):
+        for name in ("  ", " ZÜRICH ", "zu\u0308rich", "a\nb", "\u200b", "\u200d", "\u2060\ufe0f",
+                     "Zürich\u200b", "\u200d Zürich", "Zü\u200brich", "\u2800", "\u3164"):
             dialog.name.setText(name)
             self.assertFalse(dialog.yesButton.isEnabled())
-        for name in ("東京", "🌍 Français"):
+        for name in ("東京", "🌍 Français", "👩\u200d💻", "فارسی", "हिन्दी"):
             dialog.name.setText(name)
             self.assertTrue(dialog.yesButton.isEnabled())
+
+    def test_cpu_status_keeps_the_requested_precision_in_the_profile(self):
+        self.window.model_page.cuda_available = True
+        self.bar.choice.setCurrentIndex(0)
+        self.assertIn("CUDA  ·  bfloat16", self.bar.status.text())
+        select_by_data(self.window.model_page.device, "cpu")
+        self.assertIn("CPU  ·  float32", self.bar.status.text())
+        self.assertEqual(self.bar._snapshot().precision, "bfloat16")
+        self.window.model_page.cuda_available = False
+        self.bar.revert_button.click()
+        self.assertIn("CPU  ·  float32", self.bar.status.text())
+        self.assertEqual(self.bar._snapshot(), self.full)
+
+    def test_confirmation_buttons_fit_the_standard_window_for_long_names(self):
+        self.window.show()
+        name = "漢" * 6000
+        for question in ("profile.confirm_update", "profile.confirm_delete"):
+            dialog = ProfileConfirmationDialog(self.window, tr(question), name)
+            dialog.show()
+            APP.processEvents()
+            self.assertEqual(dialog.name.toPlainText(), name)
+            self.assertTrue(dialog.name.isReadOnly())
+            for button in (dialog.yesButton, dialog.cancelButton):
+                self.assertTrue(button.isVisible())
+                self.assertTrue(self.window.rect().contains(button.mapTo(self.window, button.rect().topLeft())))
+                self.assertTrue(self.window.rect().contains(button.mapTo(self.window, button.rect().bottomRight())))
+            dialog.hide()
 
     def test_long_names_keep_their_identity_even_if_the_button_elides_them(self):
         name = "A & B " * 60 + "東京"

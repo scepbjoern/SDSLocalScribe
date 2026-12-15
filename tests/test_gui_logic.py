@@ -70,7 +70,8 @@ class SettingsTest(unittest.TestCase):
     def test_damaged_or_duplicate_profiles_do_not_change_valid_entries_or_current_values(self):
         profile = LanguageProfile(model="missing", language="de")
         values = asdict(profile)
-        entries = {"  ": values, "Zürich": dict(values, theme="dark"), "ZU\u0308RICH": dict(values, language="fr"),
+        entries = {"  ": values, "\u200b": values, "Zürich": dict(values, theme="dark"),
+                   "ZU\u0308RICH": dict(values, language="fr"), "Zürich\u200b": dict(values, language="en"),
                    "partial": {"language": "en"}, "invalid": 1, "nested": [values]}
         for key, bad in (("model", 123), ("language", {}), ("device", "n/a"), ("precision", []),
                          ("transcript_mode", None), ("use_voice_detection", "yes"), ("voice_threshold", 10),
@@ -81,6 +82,14 @@ class SettingsTest(unittest.TestCase):
             path.write_text(json.dumps(dict(language="fr", profiles=entries, active_profile="partial")),
                             encoding="utf-8")
             self.assertEqual(load_settings(str(path)), AppSettings(language="fr", profiles={"Zürich": profile}))
+
+    def test_joiners_in_visible_names_survive_round_trip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "settings.json")
+            name = "👩\u200d💻 · می\u200cروم"
+            settings = AppSettings(profiles={name: LanguageProfile()}, active_profile=name)
+            save_settings(settings, path)
+            self.assertEqual(load_settings(path), settings)
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:

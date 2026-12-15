@@ -55,7 +55,8 @@ class ModelPage(Page):
         self.device = ComboBox()
         self.device.addItem(tr("model.device.cuda"), userData="cuda")
         self.device.addItem(tr("model.device.cpu"), userData="cpu")
-        gpu_hint = None if torch.cuda.is_available() else tr("model.device.no_gpu")
+        self.cuda_available = torch.cuda.is_available()
+        gpu_hint = None if self.cuda_available else tr("model.device.no_gpu")
         rows.addWidget(option_row(tr("model.device"), self.device, gpu_hint))
 
         self.precision = ComboBox()

@@ -62,7 +62,14 @@ def profile_key(name: str) -> str:
     name = name.strip()
     if any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in name):
         return ""
-    return unicodedata.normalize("NFC", name.casefold())
+    # Ignore invisible formatting for comparison only. Keep the original joiners
+    # in displayed and stored text, including emoji sequences and complex scripts.
+    visible = "".join(c for c in name if unicodedata.category(c) != "Cf"
+                      and c not in "\u034f\u115f\u1160\u2800\u3164\uffa0"
+                      and not "\ufe00" <= c <= "\ufe0f" and not "\U000e0100" <= c <= "\U000e01ef")
+    if not any(unicodedata.category(c)[0] in "LNPS" for c in visible):
+        return ""
+    return unicodedata.normalize("NFC", visible.strip().casefold())
 
 
 def _valid_profile_value(key: str, value) -> bool:

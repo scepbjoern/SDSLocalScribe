@@ -6,7 +6,7 @@ from html import escape
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, CaptionLabel, ComboBox, LineEdit, MessageBox, MessageBoxBase, PushButton
+from qfluentwidgets import BodyLabel, CaptionLabel, ComboBox, LineEdit, MessageBoxBase, PlainTextEdit, PushButton
 
 from .i18n import tr
 from .settings import AppSettings, LanguageProfile, profile_key
@@ -44,6 +44,23 @@ class ProfileNameDialog(MessageBoxBase):
         key = profile_key(self.name.text())
         self.warning.setText(tr("profile.duplicate") if key in self.reserved else "")
         self.yesButton.setEnabled(bool(key) and key not in self.reserved)
+
+
+class ProfileConfirmationDialog(MessageBoxBase):
+    """Keep both actions in view even for a very long, unbroken name."""
+
+    def __init__(self, parent, question: str, name: str):
+        super().__init__(parent)
+        prompt = BodyLabel(question)
+        prompt.setWordWrap(True)
+        prompt.setFixedWidth(420)
+        self.viewLayout.addWidget(prompt)
+        self.name = PlainTextEdit()
+        self.name.setReadOnly(True)
+        self.name.setFixedSize(420, 100)
+        self.name.setPlainText(name)
+        self.viewLayout.addWidget(self.name)
+        self.cancelButton.setFocus()
 
 
 class ProfileBar(QWidget):
@@ -115,7 +132,8 @@ class ProfileBar(QWidget):
         self.revert_button.setEnabled(modified)
         model = os.path.basename(os.path.normpath(current.model)) if current.model else tr("profile.choose_model")
         model = self.status.fontMetrics().elidedText(model, Qt.TextElideMode.ElideMiddle, 320)
-        parts = [model, current.device.upper(), current.precision]
+        use_cuda = current.device == "cuda" and self.model.cuda_available
+        parts = [model, "CUDA" if use_cuda else "CPU", current.precision if use_cuda else "float32"]
         if modified:
             parts.insert(0, tr("profile.modified"))
         self.status.setText("  ·  ".join(parts))
@@ -152,9 +170,7 @@ class ProfileBar(QWidget):
             self._select(name)
 
     def _confirm(self, question: str) -> bool:
-        dialog = MessageBox(question, self.settings.active_profile, self.window())
-        dialog.contentLabel.setTextFormat(Qt.TextFormat.PlainText)
-        dialog.cancelButton.setFocus()
+        dialog = ProfileConfirmationDialog(self.window(), question, self.settings.active_profile)
         confirmed = bool(dialog.exec())
         dialog.deleteLater()
         return confirmed

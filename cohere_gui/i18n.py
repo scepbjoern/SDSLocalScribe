@@ -18,6 +18,16 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "zh_CN": "Cohere Transcribe 语音转字幕",
         "en": "Cohere Transcribe GUI",
     },
+    "app.settings_busy": {
+        "zh_TW": "另一個視窗正在使用這組設定與設定檔。請先關閉該視窗，再重新啟動。",
+        "zh_CN": "另一个窗口正在使用这组设置和配置方案。请先关闭该窗口，再重新启动。",
+        "en": "Another window is using these settings and profiles. Close that window before starting again.",
+    },
+    "app.settings_lock_failed": {
+        "zh_TW": "無法鎖定設定檔案。請確認設定資料夾可供寫入，再重新啟動。",
+        "zh_CN": "无法锁定设置文件。请确认设置文件夹可写，然后重新启动。",
+        "en": "Could not lock the settings file. Check that the settings folder is writable and try again.",
+    },
     "app.unofficial": {
         "zh_TW": "獨立的社群專案，並非 Cohere 官方製作或背書。模型：Cohere Labs 的 Cohere Transcribe 2.0（Apache-2.0）。",
         "zh_CN": "独立的社区项目，并非 Cohere 官方制作或背书。模型：Cohere Labs 的 Cohere Transcribe 2.0（Apache-2.0）。",

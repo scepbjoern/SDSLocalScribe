@@ -12,10 +12,11 @@ if __name__ == "__main__":
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     os.environ["USE_HUB_KERNELS"] = "0"
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QLockFile
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cohere_gui.app_icon import app_icon
-from cohere_gui.i18n import resolve_language, set_language
+from cohere_gui.i18n import resolve_language, set_language, tr
 from cohere_gui.main_window import MainWindow
 from cohere_gui.settings import load_settings, settings_path
 from cohere_gui.taskbar_icon import use_own_taskbar_entry
@@ -28,7 +29,31 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("CohereTranscribeGUI")
     app.setWindowIcon(app_icon())
-    settings_file = settings_path()
+    return _run_with_settings(app, settings_path())
+
+
+def _run_with_settings(app: QApplication, settings_file: str) -> int:
+    """Only one instance may read, edit and write back this settings file."""
+    lock = QLockFile(settings_file + ".lock")
+    lock.setStaleLockTime(0)  # A live editor can legitimately run for hours.
+    try:
+        os.makedirs(os.path.dirname(settings_file), exist_ok=True)
+        acquired = lock.tryLock(0)
+    except OSError:
+        acquired = False
+    if not acquired:
+        set_language(resolve_language("auto"))
+        busy = lock.error() == QLockFile.LockError.LockFailedError
+        message = tr("app.settings_busy") if busy else tr("app.settings_lock_failed")
+        QMessageBox.warning(None, tr("app.title"), message)
+        return 1
+    try:
+        return _run_window(app, settings_file)
+    finally:
+        lock.unlock()
+
+
+def _run_window(app: QApplication, settings_file: str) -> int:
     _log_to_file_next_to(settings_file)
     _log_uncaught_errors()
 
@@ -59,7 +84,6 @@ def _log_uncaught_errors() -> None:
 
 def _log_to_file_next_to(settings_file: str) -> None:
     folder = os.path.dirname(settings_file)
-    os.makedirs(folder, exist_ok=True)
     logging.basicConfig(
         filename=os.path.join(folder, "app.log"),
         level=logging.INFO,
