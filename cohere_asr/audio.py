@@ -28,6 +28,12 @@ class AudioTrackError(ValueError):
                          if count else "This file has no audio tracks.")
 
 
+class AudioDecodeError(ValueError):
+    def __init__(self, number: int):
+        self.number = number
+        super().__init__(f"Could not decode audio from track {number}. Check the file or select a different track.")
+
+
 def audio_tracks(path: str) -> List[AudioTrack]:
     """Inspect stream metadata only when the user asks to choose a track."""
     with av.open(path) as container:
@@ -44,20 +50,25 @@ def load_audio(path: str, track: int = 1) -> np.ndarray:
     so subtitle times match the picture."""
     resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLING_RATE)
     chunks = []
+    lead = 0.0
     with av.open(path) as container:
         streams = container.streams.audio
         if not 1 <= track <= len(streams):
             raise AudioTrackError(track, len(streams))
         stream = streams[track - 1]
-        for index, frame in enumerate(_decodable_frames(container, stream)):
-            if index == 0:
-                lead = _seconds_before_audio_starts(container, stream, frame)
-                if lead > 0:
-                    chunks.append(np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32))
-            chunks.extend(_resampled(resampler, frame))
-        chunks.extend(_resampled(resampler, None))  # flush what the resampler buffered
-    if not chunks:
-        return np.zeros(0, dtype=np.float32)
+        try:
+            for index, frame in enumerate(_decodable_frames(container, stream)):
+                if index == 0:
+                    lead = _seconds_before_audio_starts(container, stream, frame)
+                chunks.extend(_resampled(resampler, frame))
+            chunks.extend(_resampled(resampler, None))  # flush what the resampler buffered
+        except av.error.FFmpegError as error:
+            raise AudioDecodeError(track) from error
+    # Decoded silence counts as audio. Padding for a delayed start does not.
+    if not any(chunk.size for chunk in chunks):
+        raise AudioDecodeError(track)
+    if lead > 0:
+        chunks.insert(0, np.zeros(round(lead * SAMPLING_RATE), dtype=np.float32))
     return np.concatenate(chunks).astype(np.float32, copy=False)
 
 

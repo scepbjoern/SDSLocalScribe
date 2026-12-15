@@ -6,8 +6,8 @@ import numpy as np
 from cohere_asr.audio import SAMPLING_RATE
 
 
-def make_video(path, count=3):
-    """Video first, then up to three different tones. The third starts two seconds late."""
+def make_video(path, count=3, *, empty_track=None, silent_track=None):
+    """Video first, then up to three tracks. An empty track has no packets, a silent one has zero-valued samples."""
     with av.open(str(path), "w") as container:
         video = container.add_stream("mpeg4", rate=10)
         video.width, video.height = 64, 64
@@ -23,7 +23,11 @@ def make_video(path, count=3):
             container.mux(video.encode(frame))
         container.mux(video.encode(None))
         for number, stream in enumerate(tracks, 1):
+            if number == empty_track:
+                continue
             tone = np.sin(np.arange(SAMPLING_RATE) * 2 * np.pi * 220 * number / SAMPLING_RATE)
+            if number == silent_track:
+                tone.fill(0)
             sound = av.AudioFrame.from_ndarray((tone * 20000).astype(np.int16)[None, :], format="s16", layout="mono")
             sound.sample_rate = SAMPLING_RATE
             sound.pts = 2 * SAMPLING_RATE if number == 3 else 0

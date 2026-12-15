@@ -629,6 +629,33 @@ class AudioTrackTest(WindowTestCase):
         self.choose(0, 1)
         self.assertFalse(self.page.request().audio_tracks)
 
+    def test_empty_track_preserves_edits_and_the_next_file_runs(self):
+        make_video(self.first, empty_track=2)
+        self.choose(0, 2)
+        results = self.window.results_page
+        previous = Transcript(self.first, "en", 1.0, [SubtitleLine(0.0, 1.0, "Original")])
+        results.add_transcript(previous)
+        results.table.item(0, 2).setText("Edited")
+        with mock.patch(__name__ + ".FakeTranscriber", ToneTranscriber):
+            self.press_start()
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual((self.window.finished_count, self.window.failed_count), (1, 1))
+        self.assertIn(tr("transcribe.decode_failed", number=2), self.page.log.toPlainText())
+        self.assertIs(results.transcripts[self.first], previous)
+        self.assertEqual(previous.lines[0].text, "Edited")
+        self.assertEqual(results.transcripts[self.second].lines[0].text, "220")
+
+    def test_decoded_silence_is_valid_audio(self):
+        make_video(self.first, silent_track=3)
+        self.choose(0, 3)
+        with mock.patch(__name__ + ".FakeTranscriber", ToneTranscriber):
+            self.press_start()
+            self.assertTrue(wait_until(lambda: not self.page.running))
+        self.assertEqual((self.window.finished_count, self.window.failed_count), (2, 0))
+        silent = self.window.results_page.transcripts[self.first]
+        self.assertEqual(silent.duration, 3.0)  # two seconds of delay and one second of decoded silence
+        self.assertEqual(silent.lines[0].text, "0")
+
     def test_start_freezes_tracks_and_skips_only_missing_audio(self):
         changed = self.video("changed.mkv")
         silent = self.video("silent.mkv", 0)

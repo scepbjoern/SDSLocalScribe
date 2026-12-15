@@ -6,7 +6,7 @@ from typing import List
 
 from PySide6.QtCore import QThread, Signal
 
-from cohere_asr.audio import AudioTrackError
+from cohere_asr.audio import AudioDecodeError, AudioTrackError
 from cohere_asr.model_files import LocalModelError
 from cohere_asr.progress import Stage
 from cohere_asr.request import TranscriptionRequest
@@ -94,6 +94,8 @@ class _SignalEvents:
         if isinstance(error, AudioTrackError):
             message = (tr("transcribe.track_missing", number=error.number)
                        if error.count else tr("transcribe.no_audio"))
+        elif isinstance(error, AudioDecodeError):
+            message = tr("transcribe.decode_failed", number=error.number)
         else:
             message = f"{type(error).__name__}: {error}"
         self.worker.file_failed.emit(path, message)

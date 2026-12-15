@@ -159,6 +159,11 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "zh_CN": "此文件没有音轨。",
         "en": "This file has no audio tracks.",
     },
+    "transcribe.decode_failed": {
+        "zh_TW": "無法解碼音軌 {number} 的音訊。請檢查檔案或選擇其他音軌。",
+        "zh_CN": "无法解码音轨 {number} 的音频。请检查文件或选择其他音轨。",
+        "en": "Could not decode audio from track {number}. Check the file or select a different track.",
+    },
     "transcribe.track_missing": {
         "zh_TW": "找不到音軌 {number}。請選擇其他音軌。",
         "zh_CN": "找不到音轨 {number}。请选择其他音轨。",
