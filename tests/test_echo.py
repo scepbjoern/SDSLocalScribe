@@ -146,8 +146,14 @@ class EchoTest(unittest.TestCase):
                 self.assertEqual(error.exception.code, "ambiguous")
 
     def test_varying_echo_gain_does_not_mask_quiet_interjections(self):
+        self.check_interjections(0.10, None)
+
+    def test_varying_echo_gain_over_steady_noise(self):
+        self.check_interjections(0.05, -26)
+
+    def check_interjections(self, depth, noise_db):
         ref, echo, _, _ = early_reflections(-21, 5, saturation=2)
-        echo *= 1 + 0.1 * np.sin(np.arange(len(ref)) * 2 * np.pi * 2.7 / RATE)
+        echo *= 1 + depth * np.sin(np.arange(len(ref)) * 2 * np.pi * 2.7 / RATE)
         voice = speech(18, 54)
         near = np.zeros_like(ref)
         regions = []
@@ -155,7 +161,12 @@ class EchoTest(unittest.TestCase):
             region = slice(round(start * RATE), round((start + duration) * RATE))
             near[region] = voice[region] * 10**((level + db_ratio(echo[region], voice[region])) / 20)
             regions.append(region)
+        if noise_db is not None:
+            noise = np.convolve(np.random.default_rng(319).normal(size=len(ref)), [0.2, 0.5, 0.3], mode="same")
+            echo += noise * 10**((noise_db + db_ratio(echo, noise)) / 20)
         result = cancel_echo(echo + near, ref)
+        first = regions[0]
+        self.assertGreater(db_ratio(near[first], result[first] - near[first]), 5)
         for region in regions:
             self.assertLess(np.mean(result[region] == 0), 0.01)
 

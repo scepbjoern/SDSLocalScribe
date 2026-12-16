@@ -245,7 +245,15 @@ def _estimate(mic, ref, lag, slope, times, cancelled):
         chosen = ratios <= np.quantile(ratios, 0.4)
         p = prediction[chosen].reshape(-1, 256)
         d = target[chosen].reshape(-1, 256) - p
-        linked = np.sum(np.sum(d * p, axis=1)**2 / (np.sum(p**2, axis=1) + 1e-20))
+        projected = np.sum(d * p, axis=1)**2 / (np.sum(p**2, axis=1) + 1e-20)
+        # Remove frame gain changes before testing for a steady background.
+        # If the central half of independent frame powers spans at most
+        # 3 dB, the long-window mask could bury short voices in that noise.
+        independent = np.maximum(0, np.sum(d**2, axis=1) - projected)
+        low, high = np.quantile(independent, [0.25, 0.75])
+        if high <= 2 * low:
+            return response, 0
+        linked = np.sum(projected)
         # Conversely, when most error is just a varying echo gain, its
         # power is no estimate of the independent background. Use only
         # the strict mask so quiet interjections survive.

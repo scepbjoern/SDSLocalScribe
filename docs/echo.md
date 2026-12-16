@@ -51,6 +51,11 @@ Rejection can also occur with genuine but weak, intermittent or narrow-band echo
   among better fits. Also disable it when more than half the residual energy
   projects onto the prediction in 16 ms frames. In that case varying echo
   gain can hide quiet interjections and the stricter mask can leave more echo.
+  After removing these frame gain changes, compare the upper and lower
+  quartiles of independent residual power. When they differ by at most a
+  factor of two, treat that background as steady and keep the strict mask.
+  The noisy gain regression combines 5% gain modulation with background
+  noise 26 dB below the echo and checks short and sustained near speech.
   Limit it to 6.5% for evidence of strong compression
   from a saturating nonlinear term orthogonal to the linear prediction.
   Extend matching regions by 64 ms while protecting strong independent
