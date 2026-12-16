@@ -16,7 +16,7 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QWidget
 
 from cohere_asr.audio import SAMPLING_RATE, audio_tracks, load_audio
-from cohere_asr.echo import EchoError
+from cohere_asr.echo import EchoError, cancel_echo
 from cohere_asr.export_names import export_base_paths
 from cohere_asr.request import EchoCancellation, TranscriptionRequest
 from cohere_asr.shared_batches import Cancelled, SharedBatches
@@ -74,7 +74,7 @@ class EchoIntegrationTest(unittest.TestCase):
         self.heard = []
 
         def recognize(pieces):
-            self.heard.extend(piece.samples for piece in pieces)
+            self.heard.extend(pieces)
             return [PieceTranscript([SubtitleLine(0, 1, "sample")]) for piece in pieces]
 
         self.request = TranscriptionRequest(audio_tracks={self.path: (2, 3)},
@@ -194,7 +194,7 @@ class EchoIntegrationTest(unittest.TestCase):
             self.assertEqual(cancel.call_count, 1)
             for index, expected in enumerate((ref, cleaned)):
                 np.testing.assert_array_equal(detector.call_args_list[index].args[0], expected)
-                np.testing.assert_array_equal(self.heard[index], expected)
+                np.testing.assert_array_equal(self.heard[index].samples, expected)
             raw, processed = [call.args[1] for call in self.events.file_done.call_args_list]
             self.assertIsNone(raw.echo_inputs)
             self.assertEqual(processed.audio_digest, sha256(cleaned).digest())
@@ -278,7 +278,14 @@ class EchoIntegrationTest(unittest.TestCase):
         ref = load_audio(self.path, 2)
         mic = load_audio(self.path, 3)
         self.assertEqual(results[2].audio_digest, sha256(ref).digest())
-        audio = next(samples for samples in self.heard if sha256(samples).digest() == cleaned.audio_digest)
+        audio = np.zeros_like(mic)
+        for piece in self.heard:
+            if sha256(piece.samples).digest() != results[2].audio_digest:
+                start = round(piece.start_seconds * SAMPLING_RATE)
+                audio[start:start + len(piece.samples)] = piece.samples
+        full = cancel_echo(mic, ref)
+        self.assertEqual(sha256(full).digest(), cleaned.audio_digest)
+        np.testing.assert_array_equal(audio, full)
         self.assertFalse(audio[:SAMPLING_RATE].any())
         self.assertLess(np.linalg.norm(audio), np.linalg.norm(mic) * 0.7)
         self.assertGreater(np.linalg.norm(audio), 1)

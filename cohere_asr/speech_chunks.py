@@ -9,7 +9,7 @@ inside a word.
 """
 
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -20,6 +20,8 @@ from .voice_detection import VoiceDetection, find_speech
 MAX_PIECE_SECONDS = 30.0
 QUIET_SEARCH_SECONDS = 5.0
 LOUDNESS_FRAME_SECONDS = 0.02
+AEC_GAP_SAMPLES = round(1.5 * SAMPLING_RATE)
+AEC_PAD_SAMPLES = round(0.3 * SAMPLING_RATE)
 
 
 @dataclass(frozen=True)
@@ -33,15 +35,44 @@ class AudioPiece:
 
 
 def split_into_pieces(audio: np.ndarray, voice_detection: Optional[VoiceDetection],
-                      on_progress: Callable[[float], None] = lambda fraction: None) -> List[AudioPiece]:
+                      on_progress: Callable[[float], None] = lambda fraction: None, *,
+                      echo_cancelled: bool = False) -> List[AudioPiece]:
     """`on_progress` gets the share of voice detection done (0 to 1); without detection it is not called."""
-    spans = _speech_spans(audio, voice_detection, on_progress) if voice_detection else [(0, len(audio))]
+    split_zeros = echo_cancelled and voice_detection is None
+    if voice_detection:
+        spans = _speech_spans(audio, voice_detection, on_progress)
+    elif split_zeros:
+        spans = _echo_spans(audio)
+    else:
+        spans = [(0, len(audio))]
     return [
         AudioPiece(start / SAMPLING_RATE, audio[start:end])
         for span in spans
         for start, end in _cut_at_quiet_points(audio, span)
-        if end > start
+        if end > start and (not split_zeros or np.any(audio[start:end]))
     ]
+
+
+def _echo_spans(audio: np.ndarray) -> Iterator[Tuple[int, int]]:
+    """Keep ASR alignment local across long runs of exact zeros left by AEC.
+
+    A gap as long as a block cannot hide between two nonzero samples of that
+    block. Only its first and last nonzero positions matter, even in hours
+    of audio. All bounds stay on the original sample timeline.
+    """
+    start = end = 0
+    for offset in range(0, len(audio), AEC_GAP_SAMPLES):
+        active = audio[offset:offset + AEC_GAP_SAMPLES] != 0
+        if not active.any():
+            continue
+        first = offset + int(active.argmax())
+        if first - end >= AEC_GAP_SAMPLES:
+            if end:
+                yield start, end + AEC_PAD_SAMPLES
+            start = first - AEC_PAD_SAMPLES
+        end = offset + len(active) - int(active[::-1].argmax())
+    if end:
+        yield start, end + AEC_PAD_SAMPLES if len(audio) - end >= AEC_GAP_SAMPLES else len(audio)
 
 
 def split_at_quiet_middle(piece: AudioPiece) -> Tuple[AudioPiece, AudioPiece]:

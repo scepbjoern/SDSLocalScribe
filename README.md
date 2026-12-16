@@ -62,6 +62,8 @@ On **Results & export**, choose a track to review or edit. Running it again refr
 
 Click **Preview AEC** to listen before loading a model. **Start** applies the same processing before voice detection and transcription, preserving the microphone timeline. The result player checks both input tracks and the processed samples. Preparation uses memory and can take time on long recordings. No audio copy is saved. Original and processed results stay separate. Even custom export names include a suffix such as `_AEC-mic-2-ref-3`.
 
+With voice detection off, only AEC microphone jobs split at runs of at least 1.5 seconds of exact digital silence. Each adjacent segment keeps 300 ms of silence and its original time offset. Playback and verification use the full recording.
+
 This Python example uses a loaded `CohereTranscriber` named `engine`, microphone track 2 and direct playback track 3.
 
 ```python

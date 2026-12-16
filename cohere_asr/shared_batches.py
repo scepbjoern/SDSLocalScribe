@@ -109,8 +109,10 @@ class SharedBatches:
             # Hash the decoded timeline before any speech detection or chunking.
             audio_digest = sha256(audio).digest()
             self.events.stage_progress(index, Stage.READING_AUDIO, 1.0)
-            pieces = split_into_pieces(audio, self.request.voice_detection, on_progress=lambda fraction: (
-                self.events.stage_progress(index, Stage.FINDING_SPEECH, fraction)))
+            pieces = split_into_pieces(
+                audio, self.request.voice_detection, echo_cancelled=echo_inputs is not None,
+                on_progress=lambda fraction: self.events.stage_progress(index, Stage.FINDING_SPEECH, fraction),
+            )
         except Cancelled:
             raise
         except Exception as error:  # one unreadable file must not stop the rest
