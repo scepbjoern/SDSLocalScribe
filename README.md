@@ -83,7 +83,9 @@ For both transcripts use `audio_tracks={path: (2, 3)}` and `engine.transcribe_fi
 | AEC microphone | 0 | 21 | 23 | 0 |
 | Direct playback | 21 | 0 | 26 | 21 |
 
-The microphone word sequences before and after AEC matched in both middle windows after case folding and punctuation removal. Transcribing playback alongside the microphone preserved the counts and the original playback samples. This single example cannot establish speaker identity or accuracy on real conversations. See [signal tests and limits](docs/echo.md), especially for quiet speech.
+The microphone word sequences before and after AEC matched in both middle windows after case folding and punctuation removal. Transcribing playback alongside the microphone preserved the counts and the original playback samples.
+
+A second check reconstructed the microphone and playback tracks exactly (0 differences in 768,000 samples per track). For double-talk (22.5 ≤ word midpoint < 35.5 s), the comparison used recognition of the isolated synthetic near voice at the same level. Words were normalized with NFKC, case folding and alphanumeric filtering. At the original level, both microphone runs matched all 23 comparison words with zero edits. With the near voice 12 dB quieter and unchanged echo and playback, the original microphone needed 27 edits against 23 words and AEC needed zero. The comparison used model output without a human transcript. This single example cannot establish speaker identity or accuracy on real conversations. See [signal tests and limits](docs/echo.md), especially for quiet speech.
 
 **File names (source version).** In **Results & export → File names…**, type a pattern or click fields to insert them. For example, `{source}_{profile}_{date}_{language}_T{track}_v{version}` uses the source name without its extension, the profile selected at Start (`manual` if none), the local Start date (YYYY-MM-DD), the result language code, audio track number and result version. Both numbers start at 1. Switching profiles later leaves the result details unchanged.
 
