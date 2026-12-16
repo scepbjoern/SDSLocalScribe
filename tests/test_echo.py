@@ -1,0 +1,108 @@
+"""Deterministic, synthetic tests for the optional mono echo canceller."""
+
+import unittest
+
+import numpy as np
+
+from benchmarks.echo import RATE, db_ratio, playback, quiet_case, speech
+from cohere_asr.echo import EchoError, cancel_echo
+
+
+class EchoTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reference = speech(6, 13)
+        cls.near = speech(6, 72)
+        cls.echo = playback(cls.reference)
+
+    def test_echo_only_and_clock_drift(self):
+        for delay, ppm in [(18, 0), (72, 90), (234, -130)]:
+            with self.subTest(delay=delay, ppm=ppm):
+                echo = playback(self.reference, delay, ppm)
+                result = cancel_echo(echo, self.reference)
+                self.assertGreater(db_ratio(echo, result), 25)
+                if ppm == 0:
+                    self.assertGreater(np.mean(result == 0), 0.9)
+
+    def test_double_talk_with_reflections(self):
+        for ppm in (0, 90, -130):
+            with self.subTest(ppm=ppm):
+                echo = playback(self.reference, ppm=ppm)
+                result = cancel_echo(self.near + echo, self.reference)
+                error = result - self.near
+                self.assertGreater(db_ratio(echo, error), 10)
+                self.assertGreater(db_ratio(self.near, error), 12)
+                gain = np.sum(result * self.near) / np.sum(self.near**2)
+                self.assertAlmostEqual(gain, 1, delta=0.05)
+
+    def test_quiet_near_speech_and_surrounding_echo(self):
+        for level in (-6, -12, -18, -24):
+            with self.subTest(level=level):
+                ref, echo, target, region = quiet_case(level)
+                result = cancel_echo(echo + target, ref)
+                self.assertGreater(db_ratio(target[region], (result - target)[region]), 25)
+                self.assertLess(np.mean(result[region] == 0), 0.001)
+                self.assertGreater(np.mean(result[:3*RATE] == 0), 0.95)
+                self.assertGreater(np.mean(result[-3*RATE:] == 0), 0.95)
+
+    def test_near_only_gap_and_unmatched_tail(self):
+        ref = self.reference.copy()
+        ref[2*RATE:4*RATE] = 0
+        near = np.tile(self.near, 2)
+        mic = near.copy()
+        mic[:len(ref)] += playback(ref)
+        result = cancel_echo(mic, ref)
+        np.testing.assert_array_equal(result[3*RATE:4*RATE], near[3*RATE:4*RATE])
+        np.testing.assert_array_equal(result[7*RATE:], near[7*RATE:])
+
+    def test_speaker_muted_in_middle(self):
+        mic = self.echo + self.near
+        gap = slice(2*RATE, 4*RATE)
+        mic[gap] = self.near[gap]
+        result = cancel_echo(mic, self.reference)
+        self.assertGreater(db_ratio(self.near[gap], (result - self.near)[gap]), 12)
+
+    def test_short_inputs_unequal_lengths_padding_and_no_clipping(self):
+        ref = self.reference[:2*RATE].copy()
+        ref[:1800] = 0
+        mic = playback(ref, room=False)[:-137]
+        mic[1254] = 1.3
+        old_mic, old_ref = mic.copy(), ref.copy()
+        result = cancel_echo(mic, ref)
+        self.assertEqual(result.dtype, np.float32)
+        self.assertEqual(result.shape, mic.shape)
+        self.assertTrue(np.isfinite(result).all())
+        self.assertFalse(np.shares_memory(result, mic))
+        self.assertEqual(result[1254], mic[1254])
+        np.testing.assert_array_equal(result, cancel_echo(mic, ref))
+        np.testing.assert_array_equal(mic, old_mic)
+        np.testing.assert_array_equal(ref, old_ref)
+
+    def test_rejection(self):
+        ref = self.reference
+        repeat = np.resize(ref[:3000], len(ref))
+        switch = self.echo.copy()
+        switch[len(ref)//2:] = np.roll(self.echo, 500)[len(ref)//2:]
+        for mic, source, code in [
+            (ref, np.zeros_like(ref), "silent"),
+            (np.ones_like(ref), ref, "silent"),
+            (ref, ref.copy(), "ambiguous"),
+            (ref, self.echo, "ambiguous"),
+            (switch, ref, "ambiguous"),
+            (playback(repeat), repeat, "ambiguous"),
+            (self.near, ref, "unrelated"),
+            (self.echo, ref[:4000], "invalid"),
+            (self.echo, ref.astype(float), "invalid"),
+            (self.echo, ref[:, None], "invalid"),
+            (np.full_like(ref, np.nan), ref, "invalid"),
+            (self.echo, np.full_like(ref, np.inf), "invalid"),
+        ]:
+            with self.subTest(code=code), self.assertRaises(EchoError) as error:
+                cancel_echo(mic, source)
+            self.assertEqual(error.exception.code, code)
+
+    def test_cancellation(self):
+        for after in (0, 10, 32):
+            calls = iter(range(1000))
+            with self.subTest(after=after), self.assertRaises(InterruptedError):
+                cancel_echo(self.echo, self.reference, cancelled=lambda: next(calls) >= after)
