@@ -19,6 +19,7 @@ def _check(cancelled):
 _WINDOW = 4096
 _SEARCH = 6144
 _MAX_DRIFT = 0.00035
+_EARLY = 10
 _TAPER = np.hanning(_WINDOW)
 
 
@@ -60,7 +61,7 @@ def _competing_path(t, delays, lag, slope, cancelled):
     # follow a different stable delay during playback. A majority fit alone
     # can then subtract the near voice. Test distant peaks for a second line
     # with its own clock drift. Require more support on longer recordings.
-    distant = np.abs(delays - lag - slope * t) > 5
+    distant = np.abs(delays - lag - slope * t) > _EARLY
     needed = min(8, max(3, int(np.ceil(0.05 * len(t)))))
     times, offsets = t[distant], delays[distant]
     for i in range(len(times) - needed + 1):
@@ -73,6 +74,36 @@ def _competing_path(t, delays, lag, slope, cancelled):
         if np.any(np.count_nonzero(np.abs(errors) < 2, axis=1) >= needed - 1):
             return True
     return False
+
+
+def _early_paths(t, delays, strength, slope, lag):
+    # Nearby direct and reflected peaks can alternate as the spectrum
+    # changes. Estimate a single clock rate from within-path differences.
+    offsets = delays - slope * t
+    close = np.abs(offsets - lag) <= _EARLY
+    if close.sum() < max(6, 0.75 * len(t)):
+        return None
+    low, high = np.quantile(offsets[close], [0.1, 0.9])
+    if high - low < 3:
+        return None
+    for _ in range(5):
+        second = offsets > (low + high) / 2
+        masks = (close & ~second, close & second)
+        if min(m.sum() for m in masks) < 3:
+            return None
+        numerator = denominator = 0
+        for m in masks:
+            w = strength[m]**2
+            dt = t[m] - np.average(t[m], weights=w)
+            numerator += np.sum(w * dt * delays[m])
+            denominator += np.sum(w * dt**2)
+        slope = numerator / denominator
+        offsets = delays - slope * t
+        low, high = (np.median(offsets[m]) for m in masks)
+        close = np.minimum(abs(offsets - low), abs(offsets - high)) < 2
+    if 3 <= high - low <= _EARLY and close.sum() >= 0.75 * len(t):
+        return (low + high) / 2, slope, t[close]
+    return None
 
 
 def _alignment(mic, ref, cancelled):
@@ -97,7 +128,10 @@ def _alignment(mic, ref, cancelled):
     i, j = np.triu_indices(len(t), 1)
     slope = np.median((delays[j] - delays[i]) / (t[j] - t[i]))
     lag = np.median(delays - t * slope)
-    for tolerance in (5, 2):
+    paths = _early_paths(t, delays, strength, slope, lag)
+    if paths is not None:
+        lag, slope, tx = paths
+    for tolerance in (() if paths is not None else (5, 2)):
         mask = np.abs(delays - lag - slope * t) < tolerance
         if mask.sum() < max(3, 0.75 * len(good)):
             raise EchoError("ambiguous")
@@ -111,8 +145,8 @@ def _alignment(mic, ref, cancelled):
     if _competing_path(t, delays, lag, slope, cancelled):
         raise EchoError("ambiguous")
     if abs(slope) * np.ptp(tx) < 0.18:
+        lag = lag + slope * np.median(tx) if paths is not None else np.median(delays[mask])
         slope = 0
-        lag = np.median(delays[mask])
     return round(lag), slope, tx
 
 
@@ -187,10 +221,30 @@ def _estimate(mic, ref, lag, slope, times, cancelled):
     prediction = np.fft.irfft(x * response)[:, valid]
     if np.sum((target - prediction)**2) >= np.sum(target**2):
         raise EchoError("ambiguous")
-    return response
+    ratios = np.sum((target - prediction)**2, axis=1) / (np.sum(target**2, axis=1) + 1e-20)
+    floor = np.sqrt(np.quantile(ratios, 0.2))
+    # Very accurate fits retain strict limits even for weak near speech.
+    limit = np.clip(4 * floor - 0.08, 0, 0.32)
+    if limit > 0:
+        # If even the better matches contain uncorrelated residuals,
+        # the apparent noise floor may be continuous quiet near speech.
+        chosen = ratios <= np.quantile(ratios, 0.4)
+        p = prediction[chosen].reshape(-1, 256)
+        d = target[chosen].reshape(-1, 256) - p
+        linked = np.sum(np.sum(d * p, axis=1)**2 / (np.sum(p**2, axis=1) + 1e-20))
+        if linked < 0.07 * np.sum(d**2):
+            return response, 0
+        # Strong saturation can also hide quiet speech.
+        p2 = prediction**2
+        basis = prediction * p2 / (p2 + 9 * p2.mean())
+        basis -= prediction * (np.sum(basis * prediction) / np.sum(p2))
+        compression = -np.sum((target - prediction) * basis) / (np.sum(basis**2) + 1e-20)
+        if compression > 0.12:
+            limit = min(limit, 0.065)
+    return response, limit
 
 
-def _clean_block(mic, echo):
+def _clean_block(mic, echo, limit):
     """Compare the predicted acoustic waveform with the microphone every 16 ms."""
     def frames(a):
         return np.pad(a, (0, -len(a) % 256)).reshape(-1, 256).astype(float)
@@ -222,6 +276,17 @@ def _clean_block(mic, echo):
     protect = ((local(residual) >= 0.025**2 * energy)
                | (residual >= 0.04**2 * support)
                | np.any(bands(diff) > 0.12**2 * (bands(m) + 0.008 * support[:, None]), axis=1))
+    if limit > 0:
+        # The rolling power ratio already implies local waveform agreement.
+        # Sum before division so that pauses do not dominate the decision.
+        power = np.sum(m**2, axis=1)
+        smoothed = np.convolve(power, np.ones(31), mode="same")
+        error = np.convolve(residual, np.ones(31), mode="same")
+        matches = error < limit**2 * smoothed
+        # Bridge short interruptions in echo evidence, except at near speech.
+        covered = np.convolve(matches, np.ones(9), mode="same") > 0
+        independent = np.convolve(residual - 0.12 * power, np.ones(3), mode="same") > 0.04 * smoothed / 31
+        protect &= ~covered | independent
     keep = np.convolve(protect, np.ones(7), mode="same") > 0
     result = clean * ramp(keep)
     # Preserve digital silence even at edges of active playback.
@@ -230,21 +295,21 @@ def _clean_block(mic, echo):
 
 
 def _subtract(mic, ref, lag, slope, times, cancelled):
-    response = _estimate(mic, ref, lag, slope, times, cancelled)
+    response, limit = _estimate(mic, ref, lag, slope, times, cancelled)
     output = np.empty_like(mic)
     # Process bounded chunks with enough overlap for the local decisions.
     chunk = 32 * _STEP
     for start in range(0, len(mic), chunk):
         _check(cancelled)
-        lo = max(0, start - _STEP)
-        hi = min(len(mic), start + chunk + _STEP)
+        lo = max(0, start - 2 * _STEP)
+        hi = min(len(mic), start + chunk + 2 * _STEP)
         echo = np.empty(hi - lo)
         for i in range(lo, hi, _STEP):
             x = _aligned(ref, i, lag, slope)
             block = echo[i-lo:i-lo+_STEP]
             prediction = np.fft.irfft(np.fft.rfft(x) * response)
             block[:] = prediction[_HISTORY:_HISTORY+len(block)]
-        clean = _clean_block(mic[lo:hi], echo)
+        clean = _clean_block(mic[lo:hi], echo, limit)
         if not np.all(np.abs(clean) <= np.finfo(np.float32).max):
             raise EchoError("invalid")
         output[start:start+chunk] = clean[start-lo:start-lo+chunk]
