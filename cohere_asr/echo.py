@@ -18,6 +18,7 @@ def _check(cancelled):
 
 _WINDOW = 4096
 _SEARCH = 6144
+_MAX_DRIFT = 0.00035
 _TAPER = np.hanning(_WINDOW)
 
 
@@ -54,6 +55,26 @@ def _probe(mic, ref, start, centre):
     return start + _WINDOW / 2, centre + i - _SEARCH + shift, peak, corr.max() / peak
 
 
+def _competing_path(t, delays, lag, slope, cancelled):
+    # A mixed reference may lead the microphone during near speech, yet
+    # follow a different stable delay during playback. A majority fit alone
+    # can then subtract the near voice. Test distant peaks for a second line
+    # with its own clock drift. Require more support on longer recordings.
+    distant = np.abs(delays - lag - slope * t) > 5
+    needed = min(8, max(3, int(np.ceil(0.05 * len(t)))))
+    times, offsets = t[distant], delays[distant]
+    for i in range(len(times) - needed + 1):
+        _check(cancelled)
+        dt = times[i+1:] - times[i]
+        dy = offsets[i+1:] - offsets[i]
+        slopes = np.clip(dy / dt, -_MAX_DRIFT, _MAX_DRIFT)
+        # Count the anchor itself plus later peaks within two samples.
+        errors = dy - slopes[:, None] * dt
+        if np.any(np.count_nonzero(np.abs(errors) < 2, axis=1) >= needed - 1):
+            return True
+    return False
+
+
 def _alignment(mic, ref, cancelled):
     end = min(len(mic), len(ref)) - _WINDOW
     centres = []
@@ -85,7 +106,9 @@ def _alignment(mic, ref, cancelled):
         mid = np.average(tx, weights=w)
         slope = np.sum(w * (tx - mid) * delays[mask]) / np.sum(w * (tx - mid)**2)
         lag = np.average(delays[mask], weights=w) - slope * mid
-    if abs(slope) > 0.00035 or not 8 <= lag <= _SEARCH:
+    if abs(slope) > _MAX_DRIFT or not 8 <= lag <= _SEARCH:
+        raise EchoError("ambiguous")
+    if _competing_path(t, delays, lag, slope, cancelled):
         raise EchoError("ambiguous")
     if abs(slope) * np.ptp(tx) < 0.18:
         slope = 0
