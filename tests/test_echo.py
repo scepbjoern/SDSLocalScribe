@@ -131,6 +131,34 @@ class EchoTest(unittest.TestCase):
                     cancel_echo(mic, mixed)
                 self.assertEqual(error.exception.code, "ambiguous")
 
+    def test_advanced_microphone_copy_close_to_playback_delay(self):
+        ref = speech(16, 133)
+        ref[7*RATE:10*RATE] = 0
+        near = speech(16, 75)
+        near[:3*RATE] = near[13*RATE:] = 0
+        mic = near + 0.63 * np.pad(ref[:-1488], (1488, 0))
+        for offset in (-8, -5, 5, 8):
+            with self.subTest(offset=offset):
+                lag = 1488 + offset
+                mixed = (ref + 1.4 * np.pad(mic[lag:], (0, lag))) / 2.4
+                with self.assertRaises(EchoError) as error:
+                    cancel_echo(mic, mixed)
+                self.assertEqual(error.exception.code, "ambiguous")
+
+    def test_varying_echo_gain_does_not_mask_quiet_interjections(self):
+        ref, echo, _, _ = early_reflections(-21, 5, saturation=2)
+        echo *= 1 + 0.1 * np.sin(np.arange(len(ref)) * 2 * np.pi * 2.7 / RATE)
+        voice = speech(18, 54)
+        near = np.zeros_like(ref)
+        regions = []
+        for start, duration, level in [(8.15, 0.14, -12), (10.03, 0.25, -18), (14.01, 1.2, -24)]:
+            region = slice(round(start * RATE), round((start + duration) * RATE))
+            near[region] = voice[region] * 10**((level + db_ratio(echo[region], voice[region])) / 20)
+            regions.append(region)
+        result = cancel_echo(echo + near, ref)
+        for region in regions:
+            self.assertLess(np.mean(result[region] == 0), 0.01)
+
     def test_isolated_delay_outlier(self):
         mic = self.echo.copy()
         mic[2*RATE:2*RATE+4096] = np.roll(self.echo, 500)[2*RATE:2*RATE+4096]

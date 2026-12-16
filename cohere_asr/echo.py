@@ -19,7 +19,7 @@ def _check(cancelled):
 _WINDOW = 4096
 _SEARCH = 6144
 _MAX_DRIFT = 0.00035
-_EARLY = 10
+_EARLY = 7.5  # Allow seven samples plus sub-sample peak uncertainty.
 _TAPER = np.hanning(_WINDOW)
 
 
@@ -130,6 +130,20 @@ def _alignment(mic, ref, cancelled):
     lag = np.median(delays - t * slope)
     paths = _early_paths(t, delays, strength, slope, lag)
     if paths is not None:
+        # Alternating room reflections should not contain stretches of
+        # sample-accurate microphone copies, even at a different level.
+        copies = 0
+        for time, delay in zip(t, delays):
+            start = int(time) - _WINDOW // 2
+            at = start + round(delay)
+            if at < 0 or at + _WINDOW > len(mic):
+                continue
+            x = ref[start:start + _WINDOW].astype(float)
+            y = mic[at:at + _WINDOW].astype(float)
+            if np.sum(x * y)**2 > 0.999 * np.sum(x**2) * np.sum(y**2):
+                copies += 1
+                if copies >= 3:
+                    raise EchoError("ambiguous")
         lag, slope, tx = paths
     for tolerance in (() if paths is not None else (5, 2)):
         mask = np.abs(delays - lag - slope * t) < tolerance
@@ -232,7 +246,10 @@ def _estimate(mic, ref, lag, slope, times, cancelled):
         p = prediction[chosen].reshape(-1, 256)
         d = target[chosen].reshape(-1, 256) - p
         linked = np.sum(np.sum(d * p, axis=1)**2 / (np.sum(p**2, axis=1) + 1e-20))
-        if linked < 0.07 * np.sum(d**2):
+        # Conversely, when most error is just a varying echo gain, its
+        # power is no estimate of the independent background. Use only
+        # the strict mask so quiet interjections survive.
+        if not 0.07 * np.sum(d**2) <= linked <= 0.5 * np.sum(d**2):
             return response, 0
         # Strong saturation can also hide quiet speech.
         p2 = prediction**2
