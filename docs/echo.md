@@ -22,10 +22,12 @@ Rejection can also occur with genuine but weak, intermittent or narrow-band echo
   drift within ±350 ppm. These are acceptance bounds, not guaranteed coverage.
   When two nearby peaks alternate, group their drift-corrected delays and
   estimate a common slope from time variation within each group. Both groups
-  need at least three observations. Their fitted separation must be 3–10
+  need at least three observations. Their fitted separation must be 3–7.5
   samples and at least 75% of reliable peaks must fit within two samples
   of either line. Centre the room response between the two arrivals.
-  Before subtraction, check reliable peaks more than ten samples from the fit
+  Reject this two-path interpretation when at least three windows are
+  essentially scaled microphone copies (squared similarity above 0.999).
+  Before subtraction, check reliable peaks more than 7.5 samples from the fit
   for a second delay curve with independent drift. Reject as `ambiguous` if
   5% of reliable windows (rounded up, minimum three, maximum eight) support
   that curve within two samples. An isolated outlier alone is insufficient.
@@ -46,7 +48,15 @@ Rejection can also occur with genuine but weak, intermittent or narrow-band echo
   compares summed residual and microphone energy over 496 ms. The permitted
   RMS ratio grows from zero at 2% mismatch to at most 32%. Disable this
   check when little residual energy projects onto the predicted echo even
-  among better fits. Limit it to 6.5% for evidence of strong compression
+  among better fits. Also disable it when more than half the residual energy
+  projects onto the prediction in 16 ms frames. In that case varying echo
+  gain can hide quiet interjections and the stricter mask can leave more echo.
+  After removing these frame gain changes, compare the upper and lower
+  quartiles of independent residual power. When they differ by at most a
+  factor of two, treat that background as steady and keep the strict mask.
+  The noisy gain regression combines 5% gain modulation with background
+  noise 26 dB below the echo and checks short and sustained near speech.
+  Limit it to 6.5% for evidence of strong compression
   from a saturating nonlinear term orthogonal to the linear prediction.
   Extend matching regions by 64 ms while protecting strong independent
   activity over 48 ms. Protect three neighbouring frames on either side
@@ -122,7 +132,8 @@ to direct playback with a 140 ms acoustic path. In one case the copy wins
 37 of 44 reliable windows. Following that majority alone reduced near speech
 by 28 dB. The competing-path check rejects this input, a drifting variant
 and a case where the acoustic path wins instead. A contaminated reference
-without enough distinct competing peaks can still pass this check.
+without enough distinct competing peaks can still pass this check, especially
+when the microphone copy dominates both quiet and active playback intervals.
 
 These measurements describe these particular signals. Very quiet or correlated
 near speech may be suppressed. Residual echo can remain intelligible to a
