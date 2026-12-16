@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import av
 import numpy as np
 from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtWidgets import QWidget
 
 from cohere_asr.audio import SAMPLING_RATE, audio_tracks, load_audio
 from cohere_asr.export_names import export_base_paths
@@ -111,7 +112,11 @@ class EchoIntegrationTest(unittest.TestCase):
             self.assertIn("Late", dialog.microphone.currentText())
             self.assertTrue(dialog.yesButton.isEnabled())
             self.assertFalse(dialog.player.has_preview())
+            # The scroll area and the outer dialog settle in successive layout passes.
             APP.processEvents()
+            self.assertTrue(until(lambda: dialog.buttonGroup.y() > dialog.scroll.geometry().bottom()))
+            self.assertEqual(dialog.scroll.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(dialog.scroll.verticalScrollBar().maximum(), 0)
             for widget in (dialog.player.slider, dialog.player.speed, dialog.reference, dialog.yesButton):
                 self.assertTrue(widget.isVisible())
                 self.assertTrue(dialog.widget.rect().contains(widget.mapTo(dialog.widget, widget.rect().bottomRight())))
@@ -135,6 +140,39 @@ class EchoIntegrationTest(unittest.TestCase):
         self.page.file_list.clear()
         self.page.add_paths([self.path])
         self.assertFalse(self.page.request().echo_cancellation)
+
+    def test_small_track_dialog_scrolls_without_hiding_buttons(self):
+        parent = QWidget()
+        parent.resize(720, 540)
+        parent.show()
+        self.addCleanup(parent.close)
+        for lang in UI_LANGUAGES:
+            set_language(lang)
+            dialog = AudioTrackDialog(parent, MediaItem(self.path), audio_tracks(self.path))
+            dialog.show()
+            APP.processEvents()
+            self.assertTrue(parent.rect().contains(dialog.widget.geometry()))
+            self.assertEqual(dialog.scroll.horizontalScrollBar().maximum(), 0)
+            dialog.aec.click()
+            dialog.boxes[3].click()
+            dialog.microphone.setCurrentIndex(3)
+            dialog.reference.setCurrentIndex(2)
+            dialog.player.message.setText(tr("aec.ambiguous"))
+            dialog.player.message.show()
+            APP.processEvents()
+            self.assertTrue(until(lambda: dialog.buttonGroup.y() > dialog.scroll.geometry().bottom()))
+            viewport = dialog.scroll.viewport()
+            self.assertEqual(dialog.scroll.horizontalScrollBar().maximum(), 0)
+            for widget in (dialog.boxes[1], dialog.aec, dialog.microphone, dialog.reference,
+                           dialog.player.toggle, dialog.player.speed, dialog.player.message):
+                dialog.scroll.ensureWidgetVisible(widget, 0, 0)
+                self.assertTrue(widget.isVisible())
+                self.assertTrue(viewport.rect().contains(widget.mapTo(viewport, widget.rect().topLeft())))
+                self.assertTrue(viewport.rect().contains(widget.mapTo(viewport, widget.rect().bottomRight())))
+            for button in (dialog.cancelButton, dialog.yesButton):
+                self.assertTrue(button.isEnabled())
+                self.assertTrue(parent.rect().contains(button.mapTo(dialog, button.rect().bottomRight())))
+            dialog.close()
 
     def test_before_vad_separate_reference_and_changed_source(self):
         mic, ref = (load_audio(self.path, n) for n in (3, 2))

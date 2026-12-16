@@ -6,8 +6,9 @@ from html import escape
 from typing import List, Optional, Tuple
 
 from av.error import FFmpegError
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidgetItem, QSizePolicy
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QListWidgetItem, QScrollArea,
+                               QSizePolicy, QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, DoubleSpinBox, InfoBar, ListWidget, MessageBoxBase,
                             PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, SwitchButton)
 
@@ -65,29 +66,43 @@ class AudioTrackDialog(MessageBoxBase):
     def __init__(self, parent, item: MediaItem, tracks: List[AudioTrack]):
         super().__init__(parent)
         self.path = item.path
-        self.widget.setFixedWidth(800)
-        self.viewLayout.addWidget(BodyLabel(tr("transcribe.track_hint")))
+        width = min(800, parent.width() - 36)
+        self.widget.setFixedWidth(width)
+        # Scroll only the choices. The confirmation buttons always stay in view.
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setStyleSheet("QScrollArea, QWidget#trackChoices { background: transparent; }")
+        self.scroll.setWidgetResizable(True)
+        self.viewLayout.addWidget(self.scroll)
+        body = QWidget()
+        body.setObjectName("trackChoices")
+        rows = QVBoxLayout(body)
+        rows.setContentsMargins(0, 0, 4, 0)
+        rows.setSpacing(8)
+        rows.addWidget(BodyLabel(tr("transcribe.track_hint")))
         source = CaptionLabel()
         source.setTextFormat(Qt.TextFormat.PlainText)
-        source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, 735))
+        source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, width - 90))
         source.setToolTip(item.toolTip())
-        self.viewLayout.addWidget(source)
+        rows.addWidget(source)
         choices = ListWidget()
         choices.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        choices.setFixedSize(740, 160)
+        choices.setFixedHeight(120 if parent.height() < 650 else 160)
         self.boxes = {}
         self.microphone = ComboBox()
         self.reference = ComboBox()
+        combo_width = max(130, width - 370)
         for combo in (self.microphone, self.reference):
-            combo.setFixedWidth(460)
+            combo.setFixedWidth(combo_width)
             combo.addItem(tr("aec.choose"))
         for track in tracks:
             parts = (tr("transcribe.track", number=track.number), track.title, track.language)
             label = " · ".join(part for part in parts if part)
             box = CheckBox()
-            box.setText(box.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 670).replace("&", "&&"))
+            text = box.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, width - 150)
+            box.setText(text.replace("&", "&&"))
             for combo in (self.microphone, self.reference):
-                combo.addItem(combo.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 395),
+                combo.addItem(combo.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, combo_width - 65),
                               userData=track.number)
             box.setToolTip(f"<span>{escape(label)}</span>")
             box.setChecked(track.number in item.tracks)
@@ -96,7 +111,7 @@ class AudioTrackDialog(MessageBoxBase):
             entry.setSizeHint(box.sizeHint())
             choices.setItemWidget(entry, box)
             box.toggled.connect(self._update_ok)
-        self.viewLayout.addWidget(choices)
+        rows.addWidget(choices)
         assigned = set(item.tracks)
         if item.echo:
             assigned.add(item.echo.reference)
@@ -104,24 +119,35 @@ class AudioTrackDialog(MessageBoxBase):
             select_by_data(self.reference, item.echo.reference)
         missing = [str(number) for number in sorted(assigned) if number not in self.boxes]
         if missing:
-            self.viewLayout.addWidget(CaptionLabel(tr("transcribe.track_missing", number=", ".join(missing))))
+            missing_label = CaptionLabel(tr("transcribe.track_missing", number=", ".join(missing)))
+            missing_label.setWordWrap(True)
+            rows.addWidget(missing_label)
         self.aec = CheckBox(tr("aec.enable"))
         self.aec.setChecked(item.echo is not None)
-        self.viewLayout.addWidget(self.aec)
+        rows.addWidget(self.aec)
         self.aec.setVisible(len(tracks) > 1 or item.echo is not None)
         hint = CaptionLabel(tr("aec.hint"))
         hint.setWordWrap(True)
-        hint.setFixedWidth(740)
         self.echo_controls = [hint, option_row(tr("aec.microphone"), self.microphone),
                               option_row(tr("aec.reference"), self.reference)]
         for control in self.echo_controls:
-            self.viewLayout.addWidget(control)
-        self.player = AudioPlayer()
-        self.viewLayout.addWidget(self.player)
+            rows.addWidget(control)
+        self.player = AudioPlayer(stacked=True)
+        rows.addWidget(self.player)
+        self.scroll.setWidget(body)
+        body.installEventFilter(self)
         self.aec.toggled.connect(self._update_ok)
         self.microphone.currentIndexChanged.connect(self._update_ok)
         self.reference.currentIndexChanged.connect(self._update_ok)
         self._update_ok()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.LayoutRequest and hasattr(self, "scroll") and obj is self.scroll.widget():
+            # Recompute after toggling AEC or showing a player message.
+            height = obj.heightForWidth(self.widget.width() - 76)
+            self.scroll.setFixedHeight(min(max(obj.minimumSizeHint().height(), height),
+                                           max(80, self.height() - self.buttonGroup.height() - 84)))
+        return super().eventFilter(obj, event)
 
     def selected_tracks(self) -> Tuple[int, ...]:
         return tuple(number for number, box in self.boxes.items() if box.isChecked())

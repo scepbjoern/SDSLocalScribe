@@ -32,7 +32,7 @@ def _media_player(parent):
 class AudioPlayer(QWidget):
     position_changed = Signal(int)  # milliseconds on the subtitle timeline, -1 to clear
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, stacked=False):
         super().__init__(parent)
         self.transcript = None
         self.preview = None
@@ -44,9 +44,14 @@ class AudioPlayer(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        controls = QHBoxLayout()
-        layout.addLayout(controls)
         self.track = CaptionLabel()
+        controls = QHBoxLayout()
+        info = QHBoxLayout() if stacked else controls
+        info.addWidget(self.track)
+        if stacked:
+            info.addStretch()
+            layout.addLayout(info)
+        layout.addLayout(controls)
         self.toggle = PushButton(tr("player.play"))
         self.back = PushButton(tr("player.back"))
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -60,8 +65,10 @@ class AudioPlayer(QWidget):
         for rate in (0.75, 1.0, 1.25, 1.5, 2.0):
             self.speed.addItem(f"{rate:g}×", userData=rate)
         self.speed.setCurrentIndex(1)
-        for widget in (self.track, self.toggle, self.back, self.slider, self.clock, self.speed):
+        for widget in (self.toggle, self.back, self.slider):
             controls.addWidget(widget, int(widget is self.slider))
+        info.addWidget(self.clock)
+        info.addWidget(self.speed)
         self.message = CaptionLabel()
         self.message.setWordWrap(True)
         self.message.hide()
