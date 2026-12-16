@@ -4,8 +4,9 @@ import unittest
 
 import numpy as np
 
-from benchmarks.echo import RATE, db_ratio, playback, quiet_case, speech
-from cohere_asr.echo import EchoError, cancel_echo
+from benchmarks.echo import (RATE, db_ratio, early_reflections, playback, quiet_case,
+                             short_interjections, speech)
+from cohere_asr.echo import EchoError, _alignment, cancel_echo
 
 
 class EchoTest(unittest.TestCase):
@@ -77,6 +78,42 @@ class EchoTest(unittest.TestCase):
         np.testing.assert_array_equal(result, cancel_echo(mic, ref))
         np.testing.assert_array_equal(mic, old_mic)
         np.testing.assert_array_equal(ref, old_ref)
+
+    def test_alternating_close_peaks_share_one_clock(self):
+        for ppm, spacing in [(-21, 5), (55, 6)]:
+            with self.subTest(ppm=ppm, spacing=spacing):
+                ref, echo, near, region = early_reflections(ppm, spacing)
+                mic = echo + near
+                lag, slope, times = _alignment(mic, ref, None)
+                self.assertAlmostEqual(slope * 1e6, ppm, delta=1)
+                self.assertAlmostEqual(lag, 97 * 16 + spacing / 2, delta=2)
+                self.assertGreater(len(times), 55)
+                result = cancel_echo(mic, ref)
+                self.assertGreater(db_ratio(echo[:5*RATE], result[:5*RATE]), 23)
+                self.assertGreater(np.mean(result[:5*RATE] == 0), 0.55)
+                self.assertLess(np.mean(result[region] == 0), 0.01)
+                self.assertGreater(db_ratio(near[region], (result - near)[region]), 4)
+                with self.assertRaises(EchoError):
+                    cancel_echo(ref, mic)
+
+    def test_continuous_quiet_speech_is_not_a_room_noise_floor(self):
+        for saturation in (0.55, 0.21):
+            with self.subTest(saturation=saturation):
+                ref, echo, _, _ = early_reflections(-21, 5, saturation=saturation)
+                near = speech(18, 54)
+                near *= 10**((db_ratio(echo, near) - 18) / 20)
+                result = cancel_echo(echo + near, ref)
+                self.assertLess(np.mean(result == 0), 0.01)
+                self.assertGreater(np.sum(result * near) / np.sum(near**2), 0.9)
+
+    def test_short_interjections_with_changing_reflection(self):
+        for level in (0, -6):
+            with self.subTest(level=level):
+                ref, echo, near, region = short_interjections(level)
+                result = cancel_echo(echo + near, ref)
+                self.assertGreater(np.mean(result[~region] == 0), 0.85)
+                self.assertLess(np.mean(result[region] == 0), 0.06)
+                self.assertGreater(db_ratio(near[region], (result - near)[region]), 5)
 
     def test_mixed_reference_with_two_stable_delays(self):
         # An advanced microphone copy wins roughly 80–84% of reliable

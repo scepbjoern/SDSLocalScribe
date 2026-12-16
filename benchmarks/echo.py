@@ -56,6 +56,36 @@ def quiet_case(level_db):
     return reference, echo, target, region
 
 
+def early_reflections(ppm, spacing, level_db=-18, saturation=0.55):
+    """Two similarly strong, differently coloured arrivals plus soft compression."""
+    reference = speech(18, 32)
+    direct = playback(reference, delay_ms=97, ppm=ppm)
+    shifted = np.pad(direct[:-spacing], (spacing, 0))
+    combined = direct + np.convolve(shifted, [0.07, 0.92, 0.05], mode="same")
+    echo = 0.38 * np.tanh(combined / saturation)
+    echo += np.random.default_rng(912).normal(0, 0.00055, len(echo))
+    near = speech(18, 54)
+    region = slice(6 * RATE, 12 * RATE)
+    near[:region.start] = near[region.stop:] = 0
+    near *= 10**((level_db + db_ratio(echo[region], near[region])) / 20)
+    return reference, echo.astype(np.float32), near, region
+
+
+def short_interjections(level_db):
+    """Two short near bursts with a changing reflection and background noise."""
+    reference = speech(14, 49)
+    direct = playback(reference, delay_ms=115, ppm=18)
+    t = np.arange(len(reference)) / RATE
+    noise = np.random.default_rng(4).normal(0, 0.0008, len(t))
+    reflection = np.pad(direct[:-130], (130, 0))
+    echo = (direct + 0.18 * np.sin(t * 5) * reflection + noise).astype(np.float32)
+    target = speech(14, 54)
+    target *= 10**((level_db + db_ratio(echo, target)) / 20)
+    region = (np.abs(t - 4.5) < 0.08) | (np.abs(t - 9.2) < 0.20)
+    target[~region] = 0
+    return reference, echo, target, region
+
+
 def measure():
     print("delay_ms ppm room near_gain reduction_dB target_SNR_dB near_level_change_dB seconds")
     reference = speech(12, 13)
@@ -82,6 +112,24 @@ def measure():
         print(level, f"{db_ratio(target[region], (clean - target)[region]):.2f}",
               f"{20*np.log10(scale):+.3f}", f"{100*np.mean(clean[region] == 0):.2f}",
               f"{100*np.mean(outside == 0):.2f}")
+    print("case reduction_dB echo_zero_pct target_SNR_dB near_level_change_dB near_zero_pct")
+    for ppm, spacing in [(-21, 5), (55, 6), (0, 4), (-85, 7)]:
+        report(f"early({ppm},{spacing})", early_reflections(ppm, spacing), slice(0, 5 * RATE))
+    report("strong_compression", early_reflections(-21, 5, saturation=0.21), slice(0, 5 * RATE))
+    for level in [0, -6, -12, -18]:
+        case = short_interjections(level)
+        report(f"bursts({level})", case, ~case[-1])
+
+
+def report(label, case, outside):
+    reference, echo, target, region = case
+    clean = cancel_echo(echo + target, reference)
+    scale = np.sum(clean * target) / np.sum(target**2)
+    change = f"{20*np.log10(scale):+.3f}" if scale > 0 else "absent"
+    print(label, f"{db_ratio(echo[outside], clean[outside]):.2f}",
+          f"{100*np.mean(clean[outside] == 0):.2f}",
+          f"{db_ratio(target[region], (clean - target)[region]):.2f}",
+          change, f"{100*np.mean(clean[region] == 0):.2f}")
 
 
 if __name__ == "__main__":
