@@ -62,7 +62,7 @@ On **Results & export**, choose a track to review or edit. Running it again refr
 
 Click **Preview AEC** to listen before loading a model. **Start** applies the same processing before voice detection and transcription, preserving the microphone timeline. The result player checks both input tracks and the processed samples. Preparation uses memory and can take time on long recordings. No audio copy is saved. Original and processed results stay separate. Even custom export names include a suffix such as `_AEC-mic-2-ref-3`.
 
-With a loaded Python `CohereTranscriber` named `engine`, for a file where track 2 is the microphone and 3 is direct playback:
+This Python example uses a loaded `CohereTranscriber` named `engine`, microphone track 2 and direct playback track 3.
 
 ```python
 from cohere_asr.request import EchoCancellation, TranscriptionRequest
@@ -74,6 +74,16 @@ result = engine.transcribe(path, request)
 ```
 
 For both transcripts use `audio_tracks={path: (2, 3)}` and `engine.transcribe_files([path], request, events)`. A poor match can fail the microphone job. Noise, changing delays or overlapping speech can leave echo or affect local speech. Listen and verify speaker attribution before export.
+
+**Synthetic ASR check.** One 48-second recording used two pitches of a German synthetic voice, 16 kHz mono PCM tracks and a simulated 72 ms echo with reflections and reverberation. Cohere Transcribe 2.0 (2B) ran locally on CUDA with bfloat16, German verbatim and voice detection off. Counts use aligned word midpoints and omit 0.5 seconds on each side of transitions.
+
+| Input | Echo only, 0–11.5 s | Near only, 12.5–21.5 s | Double-talk, 22.5–35.5 s | Echo only, 36.5–48 s |
+|---|---:|---:|---:|---:|
+| Original microphone | 21 | 21 | 23 | 21 |
+| AEC microphone | 0 | 21 | 23 | 0 |
+| Direct playback | 21 | 0 | 26 | 21 |
+
+The microphone word sequences before and after AEC matched in both middle windows after case folding and punctuation removal. Transcribing playback alongside the microphone preserved the counts and the original playback samples. This single example cannot establish speaker identity or accuracy on real conversations. See [signal tests and limits](docs/echo.md), especially for quiet speech.
 
 **File names (source version).** In **Results & export → File names…**, type a pattern or click fields to insert them. For example, `{source}_{profile}_{date}_{language}_T{track}_v{version}` uses the source name without its extension, the profile selected at Start (`manual` if none), the local Start date (YYYY-MM-DD), the result language code, audio track number and result version. Both numbers start at 1. Switching profiles later leaves the result details unchanged.
 
