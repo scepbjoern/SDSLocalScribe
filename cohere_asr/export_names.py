@@ -33,8 +33,12 @@ def _source_name(path: str) -> str:
 
 def _render(result: Transcript, template: Optional[str]) -> str:
     source = _source_name(result.source_path)
+    suffix = (f"_AEC-mic-{result.audio_track}-ref-{result.echo_reference}"
+              if result.echo_reference is not None else "")
     if template is None:
-        if result.audio_track != 1:
+        if suffix:
+            source += suffix
+        elif result.audio_track != 1:
             source += f"_track-{result.audio_track}"
         if result.version != 1:
             source += f"_v{result.version}"
@@ -64,7 +68,7 @@ def _render(result: Transcript, template: Optional[str]) -> str:
 
     name = _TOKEN.sub(substitute, template)
     _check_name(name)
-    return name
+    return name + suffix
 
 
 def unique_base_paths(source_paths: List[str], output_dir: Optional[str]) -> List[str]:

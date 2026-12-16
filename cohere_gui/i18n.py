@@ -149,6 +149,44 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Select tracks to transcribe separately.",
     },
     "transcribe.track": {"zh_TW": "音軌 {number}", "zh_CN": "音轨 {number}", "en": "Track {number}"},
+    "aec.enable": {
+        "zh_TW": "消除麥克風回音 (AEC)", "zh_CN": "消除麦克风回声 (AEC)",
+        "en": "Cancel microphone echo (AEC)",
+    },
+    "aec.hint": {
+        "zh_TW": "請在上方勾選麥克風。參考音軌請選另一條直接播放的音訊，勿選混音。若也勾選參考音軌，會另行轉錄原音。",
+        "zh_CN": "请在上方勾选麦克风。参考音轨请选择另一条直接播放的音频，请勿选择混音。若也勾选参考音轨，将单独转录原声。",
+        "en": "Check the microphone above. Choose a separate direct playback track as reference. "
+              "Avoid the full mix. Check the reference above only to transcribe it separately, unchanged.",
+    },
+    "aec.microphone": {"zh_TW": "麥克風", "zh_CN": "麦克风", "en": "Microphone"},
+    "aec.reference": {"zh_TW": "播放參考", "zh_CN": "播放参考", "en": "Playback reference"},
+    "aec.choose": {"zh_TW": "選擇音軌", "zh_CN": "选择音轨", "en": "Select a track"},
+    "aec.preview": {"zh_TW": "試聽 AEC", "zh_CN": "试听 AEC", "en": "Preview AEC"},
+    "aec.label": {
+        "zh_TW": "AEC 麥克風 {mic} · 參考 {ref}", "zh_CN": "AEC 麦克风 {mic} · 参考 {ref}",
+        "en": "AEC Mic {mic} · Ref {ref}",
+    },
+    "aec.silent": {
+        "zh_TW": "AEC 失敗。音軌太安靜。請檢查兩條音軌或關閉 AEC。",
+        "zh_CN": "AEC 失败。音轨太安静。请检查两条音轨或关闭 AEC。",
+        "en": "AEC failed. A track is too quiet. Check both tracks or turn AEC off.",
+    },
+    "aec.unrelated": {
+        "zh_TW": "找不到相符的回音。請檢查播放參考音軌或關閉 AEC。",
+        "zh_CN": "找不到匹配的回声。请检查播放参考音轨或关闭 AEC。",
+        "en": "No matching echo found. Check the playback reference or turn AEC off.",
+    },
+    "aec.ambiguous": {
+        "zh_TW": "無法可靠地分離回音。請選擇獨立的播放音軌或關閉 AEC。",
+        "zh_CN": "无法可靠地分离回声。请选择独立的播放音轨或关闭 AEC。",
+        "en": "Cannot isolate the echo reliably. Choose a separate playback track or turn AEC off.",
+    },
+    "aec.invalid": {
+        "zh_TW": "無法套用 AEC。請檢查本機檔案與兩條音軌，或關閉 AEC。",
+        "zh_CN": "无法应用 AEC。请检查本地文件和两条音轨，或关闭 AEC。",
+        "en": "Cannot apply AEC. Check the local file and both tracks or turn AEC off.",
+    },
     "transcribe.select_one": {
         "zh_TW": "請先選取一個檔案，或按兩下檔案以選擇音軌。",
         "zh_CN": "请先选择一个文件，或双击文件选择音轨。",
@@ -577,3 +615,14 @@ def _language_for_locale(locale_name: str) -> str:
 def tr(key: str, **values) -> str:
     text = STRINGS[key][_active_language]
     return text.format(**values) if values else text
+
+
+def track_label(number, reference=None) -> str:
+    if reference is None:
+        return tr("transcribe.track", number=number)
+    return tr("aec.label", mic=number, ref=reference)
+
+
+def echo_error_key(error: Exception) -> str:
+    code = getattr(error, "code", None)
+    return f"aec.{code}" if code in ("silent", "unrelated", "ambiguous") else "aec.invalid"

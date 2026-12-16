@@ -2,7 +2,8 @@
 """What a transcription produces: timed words, grouped into subtitle lines."""
 
 from dataclasses import dataclass, field, replace
-from typing import List, Tuple
+from hashlib import sha256
+from typing import List, Optional, Tuple
 
 ResultKey = Tuple[str, int, int]  # source, audio track, version within the open window
 
@@ -31,6 +32,18 @@ class SubtitleLine:
     words: List[TimedWord] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class EchoInputs:
+    """Verify both decoded tracks even if a change would cancel out in the output."""
+    reference: int
+    microphone_digest: bytes = field(repr=False)
+    reference_digest: bytes = field(repr=False)
+
+    @classmethod
+    def capture(cls, number: int, microphone, reference):
+        return cls(number, sha256(microphone).digest(), sha256(reference).digest())
+
+
 @dataclass
 class Transcript:
     source_path: str
@@ -42,6 +55,11 @@ class Transcript:
     version: int = 1
     profile_name: str = ""
     start_date: str = ""  # local ISO date when Start was pressed
+    echo_inputs: Optional[EchoInputs] = None
+
+    @property
+    def echo_reference(self) -> Optional[int]:
+        return self.echo_inputs.reference if self.echo_inputs else None
 
     @property
     def key(self) -> ResultKey:

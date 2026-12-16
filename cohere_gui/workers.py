@@ -14,7 +14,7 @@ from cohere_asr.shared_batches import Cancelled
 from cohere_asr.transcriber import CohereTranscriber, LoadOptions
 from cohere_asr.transcript import Transcript
 
-from .i18n import tr
+from .i18n import echo_error_key, tr
 from .progress_estimate import (STAGE_SHARES_WITH_VOICE_DETECTION, STAGE_SHARES_WITHOUT_VOICE_DETECTION,
                                 BatchProgress)
 
@@ -80,6 +80,7 @@ class _SignalEvents:
                   else STAGE_SHARES_WITHOUT_VOICE_DETECTION)
         self.progress = BatchProgress(len(worker.jobs), shares)
         self.active_index = None
+        self.reading_audio = None
 
     def file_started(self, index: int, path: str) -> None:
         self._activate(index)
@@ -91,6 +92,7 @@ class _SignalEvents:
 
     def stage_progress(self, index: int, stage: Stage, fraction: float) -> None:
         self._activate(index)
+        self.reading_audio = index if stage == Stage.READING_AUDIO and fraction == 0 else None
         self._emit_progress(self.progress.update(index, stage, fraction), stage)
 
     def file_done(self, index: int, transcript: Transcript) -> None:
@@ -105,6 +107,8 @@ class _SignalEvents:
                        if error.count else tr("transcribe.no_audio"))
         elif isinstance(error, AudioDecodeError):
             message = tr("transcribe.decode_failed", number=error.number)
+        elif self.reading_audio == index and self.worker.request.reference_for(*self.worker.jobs[index]) is not None:
+            message = tr(echo_error_key(error))
         else:
             message = f"{type(error).__name__}: {error}"
         self.worker.file_failed.emit(index, message)

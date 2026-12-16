@@ -3,7 +3,7 @@
 
 import os
 from html import escape
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from av.error import FFmpegError
 from PySide6.QtCore import Qt, Signal
@@ -16,10 +16,11 @@ from cohere_asr.chinese_script import ChineseScript
 from cohere_asr.languages import LANGUAGE_NAMES
 from cohere_asr.progress import Stage
 from cohere_asr.voice_detection import VoiceDetection
-from cohere_asr.request import TRANSCRIPT_MODES, TranscriptionRequest
+from cohere_asr.request import TRANSCRIPT_MODES, EchoCancellation, TranscriptionRequest
 from cohere_asr.word_grouping import LineStyle
 
-from .i18n import tr
+from .audio_player import AudioPlayer
+from .i18n import tr, track_label
 from .settings import LanguageProfile
 from .time_text import format_duration
 from .widgets import Page, option_row, select_by_data
@@ -52,30 +53,42 @@ class MediaItem(QListWidgetItem):
         self.setToolTip(f"<span>{escape(path)}</span>")
         self.set_tracks((1,))
 
-    def set_tracks(self, numbers: Tuple[int, ...]) -> None:
+    def set_tracks(self, numbers: Tuple[int, ...], echo: Optional[EchoCancellation] = None) -> None:
         self.tracks = numbers
-        label = " + ".join(tr("transcribe.track", number=number) for number in numbers)
+        self.echo = echo
+        label = " + ".join(track_label(n, echo.reference if echo and n == echo.microphone else None)
+                           for n in numbers)
         self.setText(f"{label}   ·   {self.path}")
 
 
 class AudioTrackDialog(MessageBoxBase):
     def __init__(self, parent, item: MediaItem, tracks: List[AudioTrack]):
         super().__init__(parent)
+        self.path = item.path
+        self.widget.setFixedWidth(800)
         self.viewLayout.addWidget(BodyLabel(tr("transcribe.track_hint")))
         source = CaptionLabel()
         source.setTextFormat(Qt.TextFormat.PlainText)
-        source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, 460))
+        source.setText(source.fontMetrics().elidedText(item.path, Qt.TextElideMode.ElideMiddle, 735))
         source.setToolTip(item.toolTip())
         self.viewLayout.addWidget(source)
         choices = ListWidget()
         choices.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        choices.setFixedSize(460, 210)
+        choices.setFixedSize(740, 160)
         self.boxes = {}
+        self.microphone = ComboBox()
+        self.reference = ComboBox()
+        for combo in (self.microphone, self.reference):
+            combo.setFixedWidth(460)
+            combo.addItem(tr("aec.choose"))
         for track in tracks:
             parts = (tr("transcribe.track", number=track.number), track.title, track.language)
             label = " · ".join(part for part in parts if part)
             box = CheckBox()
-            box.setText(box.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 400).replace("&", "&&"))
+            box.setText(box.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 670).replace("&", "&&"))
+            for combo in (self.microphone, self.reference):
+                combo.addItem(combo.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, 395),
+                              userData=track.number)
             box.setToolTip(f"<span>{escape(label)}</span>")
             box.setChecked(track.number in item.tracks)
             self.boxes[track.number] = box
@@ -84,16 +97,56 @@ class AudioTrackDialog(MessageBoxBase):
             choices.setItemWidget(entry, box)
             box.toggled.connect(self._update_ok)
         self.viewLayout.addWidget(choices)
-        missing = [str(number) for number in item.tracks if number not in self.boxes]
+        assigned = set(item.tracks)
+        if item.echo:
+            assigned.add(item.echo.reference)
+            select_by_data(self.microphone, item.echo.microphone)
+            select_by_data(self.reference, item.echo.reference)
+        missing = [str(number) for number in sorted(assigned) if number not in self.boxes]
         if missing:
             self.viewLayout.addWidget(CaptionLabel(tr("transcribe.track_missing", number=", ".join(missing))))
+        self.aec = CheckBox(tr("aec.enable"))
+        self.aec.setChecked(item.echo is not None)
+        self.viewLayout.addWidget(self.aec)
+        self.aec.setVisible(len(tracks) > 1 or item.echo is not None)
+        hint = CaptionLabel(tr("aec.hint"))
+        hint.setWordWrap(True)
+        hint.setFixedWidth(740)
+        self.echo_controls = [hint, option_row(tr("aec.microphone"), self.microphone),
+                              option_row(tr("aec.reference"), self.reference)]
+        for control in self.echo_controls:
+            self.viewLayout.addWidget(control)
+        self.player = AudioPlayer()
+        self.viewLayout.addWidget(self.player)
+        self.aec.toggled.connect(self._update_ok)
+        self.microphone.currentIndexChanged.connect(self._update_ok)
+        self.reference.currentIndexChanged.connect(self._update_ok)
         self._update_ok()
 
     def selected_tracks(self) -> Tuple[int, ...]:
         return tuple(number for number, box in self.boxes.items() if box.isChecked())
 
+    def selected_echo(self) -> Optional[EchoCancellation]:
+        mic, ref = self.microphone.currentData(), self.reference.currentData()
+        if self.aec.isChecked() and mic in self.selected_tracks() and ref and mic != ref:
+            return EchoCancellation(mic, ref)
+        return None
+
     def _update_ok(self) -> None:
-        self.yesButton.setEnabled(bool(self.selected_tracks()))
+        for control in self.echo_controls:
+            control.setVisible(self.aec.isChecked())
+        pair = self.selected_echo()
+        self.player.select_preview(self.path, pair)
+        self.yesButton.setEnabled(bool(self.selected_tracks()) and (not self.aec.isChecked() or pair is not None))
+
+    def done(self, code):
+        # Stop immediately, before the dialog's fade-out animation.
+        self.player.stop()
+        super().done(code)
+
+    def hideEvent(self, event):
+        self.player.stop()
+        super().hideEvent(event)
 
 
 class TranscribePage(Page):
@@ -234,8 +287,8 @@ class TranscribePage(Page):
             InfoBar.error(tr("transcribe.choose_track"), tr("transcribe.no_audio"), parent=self.window())
             return
         dialog = AudioTrackDialog(self.window(), item, tracks)
-        if dialog.exec() and dialog.selected_tracks():
-            item.set_tracks(dialog.selected_tracks())
+        if dialog.exec() and dialog.yesButton.isEnabled():
+            item.set_tracks(dialog.selected_tracks(), dialog.selected_echo())
         dialog.deleteLater()
 
     def _add_files(self) -> None:
@@ -260,6 +313,7 @@ class TranscribePage(Page):
                            if self.use_voice_detection.isChecked() else None)
         return TranscriptionRequest(
             audio_tracks={item.path: item.tracks for item in self._items() if item.tracks != (1,)},
+            echo_cancellation={item.path: item.echo for item in self._items() if item.echo},
             language=self.language.currentData() or None,
             transcript_mode=self.mode.currentData(),
             voice_detection=voice_detection,

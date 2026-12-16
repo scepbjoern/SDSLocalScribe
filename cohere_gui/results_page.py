@@ -18,7 +18,7 @@ from cohere_asr.subtitle_writers import RENDERERS, SUBTITLE_FORMATS, WORD_TIMED_
 from cohere_asr.transcript import ResultKey, SubtitleLine, Transcript
 
 from .audio_player import AudioPlayer
-from .i18n import tr
+from .i18n import tr, track_label
 from .settings import AppSettings
 from .time_text import format_time, parse_time
 from .widgets import FolderPicker, Page, option_row, select_by_data
@@ -209,7 +209,8 @@ class ResultsPage(Page):
                          if key[:2] == (transcript.source_path, transcript.audio_track)), None)
         if previous:
             transcript.version = previous[2]
-        if previous in self._edited or (reviewing and previous == current):
+        if (previous in self._edited or (reviewing and previous == current)
+                or (previous and self.transcripts[previous].echo_reference != transcript.echo_reference)):
             transcript.version += 1
         key = transcript.key
         new = key not in self.transcripts
@@ -233,7 +234,8 @@ class ResultsPage(Page):
         uses = Counter(os.path.basename(path) for path in sources)
         for index, (path, track, version) in enumerate(self.transcripts):
             name = os.path.basename(path)
-            label = tr("transcribe.track", number=track)
+            result = self.transcripts[path, track, version]
+            label = track_label(track, result.echo_reference)
             if version > 1:
                 label += f" ({tr('results.version', number=version)})"
             # Keep the complete track/version prefix separate from arbitrary filenames.

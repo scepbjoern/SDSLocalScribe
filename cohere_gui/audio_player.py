@@ -4,8 +4,10 @@ from PySide6.QtCore import QBuffer, QIODevice, QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtWidgets import QHBoxLayout, QSlider, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, ComboBox, PushButton
 
-from .i18n import tr
-from .review_audio import AudioPreparation
+from cohere_asr.audio import SAMPLING_RATE
+
+from .i18n import tr, track_label
+from .review_audio import HEADER_SIZE, AudioPreparation, EchoPreview
 from .time_text import format_time
 
 
@@ -33,6 +35,7 @@ class AudioPlayer(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.transcript = None
+        self.preview = None
         self._job = None
         self._player = None
         self._loaded = False
@@ -71,14 +74,27 @@ class AudioPlayer(QWidget):
         self.speed.currentIndexChanged.connect(self._change_speed)
 
     def select(self, transcript):
+        self.preview = None
         self.stop()
+        self.slider.setEnabled(True)
         self.transcript = transcript
         self.setVisible(transcript is not None)
         if transcript is not None:
-            self.track.setText(tr("transcribe.track", number=transcript.audio_track))
+            self.track.setText(track_label(transcript.audio_track, transcript.echo_reference))
             with QSignalBlocker(self.slider):
                 self.slider.setRange(0, round(transcript.duration * 1000))
             self._show_time(0)
+
+    def select_preview(self, source, pair):
+        self.select(None)
+        if pair:
+            self.preview = EchoPreview(source, pair)
+            self.track.setText(track_label(pair.microphone, pair.reference))
+            self.slider.setRange(0, 0)
+            self.slider.setEnabled(False)
+            self._show_time(0)
+            self._set_playing(False)
+            self.show()
 
     def stop(self):
         if self._job is not None:
@@ -118,7 +134,8 @@ class AudioPlayer(QWidget):
 
     def _set_playing(self, playing):
         self._playing = playing
-        self.toggle.setText(tr("player.pause" if playing else "player.play"))
+        play_key = "aec.preview" if self.preview else "player.play"
+        self.toggle.setText(tr("player.pause" if playing else play_key))
 
     def _toggle(self):
         if not self._playing:
@@ -132,9 +149,9 @@ class AudioPlayer(QWidget):
             self._set_position(position)
 
     def play_at(self, ms: int):
-        if self.transcript is None:
+        if self.transcript is None and self.preview is None:
             return
-        if not 0 <= ms < self.slider.maximum():
+        if not self.preview and not 0 <= ms < self.slider.maximum():
             self._fail("player.outside")
             return
         self.seek(ms)
@@ -144,7 +161,7 @@ class AudioPlayer(QWidget):
         elif self._job is None and self._player is None:
             self.message.setText(tr("player.preparing"))
             self.message.show()
-            self._job = AudioPreparation(self.transcript)
+            self._job = AudioPreparation(self.preview or self.transcript)
             self._job.ready.connect(self._prepared, Qt.ConnectionType.QueuedConnection)
             self._job.start()
 
@@ -152,10 +169,14 @@ class AudioPlayer(QWidget):
     def _prepared(self, data, changed):
         if self._job is None or self.sender() is not self._job:
             return
-        self._job = None
+        job, self._job = self._job, None
         if data.isEmpty():
-            self._fail("player.changed" if changed else "player.unavailable")
+            self._fail("player.changed" if changed else job.error_key)
             return
+        if self.preview:
+            self.slider.setMaximum(round((data.size() - HEADER_SIZE) * 1000 / (2 * SAMPLING_RATE)))
+            self.slider.setEnabled(True)
+            self._show_time(0)
         try:
             player = self._player = _media_player(self)
             buffer = QBuffer(player)

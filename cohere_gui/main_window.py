@@ -23,7 +23,7 @@ from cohere_asr.transcript import Transcript
 from .app_icon import app_icon
 from .export_dialog import ExportNameDialog
 from .gemini_dialog import GeminiDialog
-from .i18n import tr
+from .i18n import tr, track_label
 from .model_page import ModelPage
 from .model_session import ModelSession
 from .profile_bar import ProfileBar
@@ -193,7 +193,7 @@ class MainWindow(FluentWindow):
         worker = TranscribeWorker(self.model.transcriber, paths, batch.request, self)
         names = Counter(os.path.basename(path) for path in paths)
         self.track_labels = {
-            (path, track): f"{tr('transcribe.track', number=track)} · "
+            (path, track): f"{track_label(track, batch.request.reference_for(path, track))} · "
                            f"{path if names[os.path.basename(path)] > 1 else os.path.basename(path)}"
             for path, track in worker.jobs
         }

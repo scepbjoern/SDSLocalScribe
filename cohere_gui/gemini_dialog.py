@@ -11,7 +11,7 @@ from cohere_asr.export_names import InvalidExportName
 from cohere_asr.subtitle_writers import plan_text_file, write_text_file
 from cohere_asr.transcript import Transcript
 
-from .i18n import tr
+from .i18n import tr, track_label
 from .profile_bar import ProfileChoice, ProfileConfirmationDialog, ProfileNameDialog
 from .prompt_resources import STANDARD_PROMPTS
 from .settings import load_prompts, save_prompts
@@ -32,7 +32,7 @@ class GeminiDialog(MessageBoxBase):
         self.widget.setFixedWidth(660)
         title = BodyLabel()
         title.setTextFormat(Qt.TextFormat.PlainText)
-        label = " · ".join(("Gemini", tr("transcribe.track", number=result.audio_track),
+        label = " · ".join(("Gemini", track_label(result.audio_track, result.echo_reference),
                             tr("results.version", number=result.version), os.path.basename(result.source_path)))
         title.setText(title.fontMetrics().elidedText(label, Qt.TextElideMode.ElideMiddle, 600))
         self.viewLayout.addWidget(title)

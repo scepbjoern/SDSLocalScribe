@@ -58,6 +58,23 @@ Before the first transcription, open **Model → Local folder…** and select a 
 
 On **Results & export**, choose a track to review or edit. Running it again refreshes an untouched result. An edited result stays available alongside a new numbered version until you close the window. **Export current** writes the selected result. **Export all** includes every version. Track 1 keeps the source name. Other tracks use names such as `talk_track-2.srt`, with `_v2` added for a second version. Check the replacement prompt before overwriting existing files.
 
+**Acoustic echo cancellation (AEC, source version).** Off by default. In **Audio tracks…**, check the microphone for transcription. Enable **Cancel microphone echo (AEC)** and choose both tracks by number and title. Use the direct playback signal as reference. A full mix contains the microphone and can remove local speech. Check the reference above only if you also want its original transcript. These choices belong to this file only.
+
+Click **Preview AEC** to listen before loading a model. **Start** applies the same processing before voice detection and transcription, preserving the microphone timeline. The result player checks both input tracks and the processed samples. Preparation uses memory and can take time on long recordings. No audio copy is saved. Original and processed results stay separate. Even custom export names include a suffix such as `_AEC-mic-2-ref-3`.
+
+With a loaded Python `CohereTranscriber` named `engine`, for a file where track 2 is the microphone and 3 is direct playback:
+
+```python
+from cohere_asr.request import EchoCancellation, TranscriptionRequest
+
+path = "meeting.mkv"
+request = TranscriptionRequest(audio_tracks={path: 2},
+                               echo_cancellation={path: EchoCancellation(microphone=2, reference=3)})
+result = engine.transcribe(path, request)
+```
+
+For both transcripts use `audio_tracks={path: (2, 3)}` and `engine.transcribe_files([path], request, events)`. A poor match can fail the microphone job. Noise, changing delays or overlapping speech can leave echo or affect local speech. Listen and verify speaker attribution before export.
+
 **File names (source version).** In **Results & export → File names…**, type a pattern or click fields to insert them. For example, `{source}_{profile}_{date}_{language}_T{track}_v{version}` uses the source name without its extension, the profile selected at Start (`manual` if none), the local Start date (YYYY-MM-DD), the result language code, audio track number and result version. Both numbers start at 1. Switching profiles later leaves the result details unchanged.
 
 Check the preview for the selected result. Leave out folders and extensions. Each format adds its own extension. Windows-unsafe characters in field values become underscores. If names coincide in one output folder, later results get ` (2)`, ` (3)` and so on, even when exporting just one result. Confirm existing paths before replacing them. **OK** saves the pattern for all profiles in `export-names.json` beside `settings.json`. **Restore default → OK** returns to automatic track and version suffixes.
