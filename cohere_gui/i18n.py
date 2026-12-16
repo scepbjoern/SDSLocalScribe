@@ -178,9 +178,17 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "No matching echo found. Check the playback reference or turn AEC off.",
     },
     "aec.ambiguous": {
-        "zh_TW": "無法可靠地分離回音。請選擇獨立的播放音軌或關閉 AEC。",
-        "zh_CN": "无法可靠地分离回声。请选择独立的播放音轨或关闭 AEC。",
-        "en": "Cannot isolate the echo reliably. Choose a separate playback track or turn AEC off.",
+        "zh_TW": "麥克風音軌轉錄失敗，其他已選音軌會繼續處理。AEC 無法可靠地分離回音。即使音軌選擇正確，房間內的反射也可能造成多個延遲。可關閉 AEC 後重試。",
+        "zh_CN": "麦克风音轨转录失败，其他已选音轨将继续处理。AEC 无法可靠地分离回声。即使音轨选择正确，房间内的反射也可能造成多个延迟。可关闭 AEC 后重试。",
+        "en": "Microphone transcription failed. Other selected tracks continue. AEC could not isolate the echo "
+              "reliably. Even with the correct tracks, room reflections can cause several possible delays. "
+              "You can retry with AEC off.",
+    },
+    "aec.ambiguous_preview": {
+        "zh_TW": "無法試聽 AEC。即使音軌選擇正確，房間內的反射也可能讓回音延遲難以判定。請確認音軌，或關閉 AEC 以轉錄原始麥克風音訊。",
+        "zh_CN": "无法试听 AEC。即使音轨选择正确，房间内的反射也可能让回声延迟难以确定。请检查音轨，或关闭 AEC 以转录原始麦克风音频。",
+        "en": "AEC preview unavailable. Even with the correct tracks, room reflections can make the echo delay "
+              "unclear. Check the track choices or turn AEC off to transcribe the original microphone audio.",
     },
     "aec.invalid": {
         "zh_TW": "無法套用 AEC。請檢查本機檔案與兩條音軌，或關閉 AEC。",
@@ -623,6 +631,8 @@ def track_label(number, reference=None) -> str:
     return tr("aec.label", mic=number, ref=reference)
 
 
-def echo_error_key(error: Exception) -> str:
+def echo_error_key(error: Exception, *, preview=False) -> str:
     code = getattr(error, "code", None)
+    if preview and code == "ambiguous":
+        return "aec.ambiguous_preview"
     return f"aec.{code}" if code in ("silent", "unrelated", "ambiguous") else "aec.invalid"

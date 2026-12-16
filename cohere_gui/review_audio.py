@@ -154,7 +154,7 @@ class AudioPreparation(QObject):
             data = QByteArray()
         except Exception as error:
             if self.preview:
-                self.error_key = echo_error_key(error)
+                self.error_key = echo_error_key(error, preview=True)
             data = QByteArray()
         if not self.cancelled.is_set():
             self.ready.emit(data, changed)

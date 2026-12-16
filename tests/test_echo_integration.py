@@ -16,6 +16,7 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QWidget
 
 from cohere_asr.audio import SAMPLING_RATE, audio_tracks, load_audio
+from cohere_asr.echo import EchoError
 from cohere_asr.export_names import export_base_paths
 from cohere_asr.request import EchoCancellation, TranscriptionRequest
 from cohere_asr.shared_batches import Cancelled, SharedBatches
@@ -157,8 +158,12 @@ class EchoIntegrationTest(unittest.TestCase):
             dialog.boxes[3].click()
             dialog.microphone.setCurrentIndex(3)
             dialog.reference.setCurrentIndex(2)
-            dialog.player.message.setText(tr("aec.ambiguous"))
-            dialog.player.message.show()
+            with patch("cohere_asr.echo.cancel_echo", side_effect=EchoError("ambiguous")):
+                dialog.player.toggle.click()
+                self.assertTrue(until(lambda: dialog.player._job is None))
+            self.assertEqual(dialog.player.message.text(), tr("aec.ambiguous_preview"))
+            self.assertNotEqual(dialog.player.message.text(), tr("aec.ambiguous"))
+            self.factory.assert_not_called()
             APP.processEvents()
             self.assertTrue(until(lambda: dialog.buttonGroup.y() > dialog.scroll.geometry().bottom()))
             viewport = dialog.scroll.viewport()
@@ -200,18 +205,19 @@ class EchoIntegrationTest(unittest.TestCase):
             self.assertEqual(cancel.call_count, 1)
 
     def test_error_is_localized_and_other_track_continues(self):
-        for code in ("unrelated", "silent", "ambiguous", "invalid"):
-            error = ValueError("internal details")
-            error.code = code
-            worker = TranscribeWorker(Mock(), [self.path], self.request)
-            worker.transcriber.transcribe_files.side_effect = self.run_with_events
-            failures, done = [], []
-            worker.file_failed.connect(lambda index, text: failures.append((index, text)))
-            worker.file_done.connect(done.append)
-            with patch("cohere_asr.echo.cancel_echo", side_effect=error):
-                worker.run()
-            self.assertEqual(failures, [(1, tr("aec." + code))])
-            self.assertEqual([t.audio_track for t in done], [2])
+        for lang in UI_LANGUAGES:
+            set_language(lang)
+            for code in ("unrelated", "silent", "ambiguous", "invalid"):
+                with self.subTest(language=lang, code=code):
+                    worker = TranscribeWorker(Mock(), [self.path], self.request)
+                    worker.transcriber.transcribe_files.side_effect = self.run_with_events
+                    failures, done = [], []
+                    worker.file_failed.connect(lambda index, text: failures.append((index, text)))
+                    worker.file_done.connect(done.append)
+                    with patch("cohere_asr.echo.cancel_echo", side_effect=EchoError(code)):
+                        worker.run()
+                    self.assertEqual(failures, [(1, tr("aec." + code))])
+                    self.assertEqual([t.audio_track for t in done], [2])
 
     def run_with_events(self, paths, request, events):
         self.engine.events = events
