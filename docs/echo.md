@@ -20,6 +20,10 @@ Rejection can also occur with genuine but weak, intermittent or narrow-band echo
   one affine delay curve by median pair slope and weighted inlier regression.
   Require at least three consistent windows, initial delay 0.5–384 ms and
   drift within ±350 ppm. These are acceptance bounds, not guaranteed coverage.
+  Before subtraction, check reliable peaks more than five samples from the fit
+  for a second delay curve with independent drift. Reject as `ambiguous` if
+  5% of reliable windows (rounded up, minimum three, maximum eight) support
+  that curve within two samples. An isolated outlier alone is insufficient.
   Only the playback copy is interpolated to follow the microphone clock.
 * Fit a fixed impulse response around the dominant path, allowing 6 ms before
   and about 237 ms after it. Use constrained frequency-domain gradient steps
@@ -70,6 +74,13 @@ passage. The final column counts exact zeros within it.
 | −24 | 40.76 | −0.006 | 0% |
 | −30 | 9.83 | −0.389 | 5.41% |
 | −36 | 4.12 | −3.968 | 49.22% |
+
+The mixed-reference regression adds a microphone copy advanced by 50 ms
+to direct playback with a 140 ms acoustic path. In one case the copy wins
+37 of 44 reliable windows. Following that majority alone reduced near speech
+by 28 dB. The competing-path check rejects this input, a drifting variant
+and a case where the acoustic path wins instead. A contaminated reference
+without enough distinct competing peaks can still pass this check.
 
 These measurements describe these particular signals. Very quiet or correlated
 near speech may be suppressed. Residual echo can remain intelligible to a

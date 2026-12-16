@@ -78,6 +78,28 @@ class EchoTest(unittest.TestCase):
         np.testing.assert_array_equal(mic, old_mic)
         np.testing.assert_array_equal(ref, old_ref)
 
+    def test_mixed_reference_with_two_stable_delays(self):
+        # An advanced microphone copy wins roughly 80–84% of reliable
+        # probes in the first two cases. The last case reverses dominance.
+        for seconds, ppm in [(2.4, 0), (2.8, 120), (9.6, 0)]:
+            with self.subTest(seconds=seconds, ppm=ppm):
+                start = round((12 - seconds) * RATE)
+                direct = speech(12, 13)
+                direct[:start] = 0
+                near = speech(12, 72)
+                near[start:] = 0
+                mic = near + playback(direct, delay_ms=140, ppm=ppm)
+                mixed = direct + 0.4 * np.pad(mic[800:], (0, 800))
+                with self.assertRaises(EchoError) as error:
+                    cancel_echo(mic, mixed)
+                self.assertEqual(error.exception.code, "ambiguous")
+
+    def test_isolated_delay_outlier(self):
+        mic = self.echo.copy()
+        mic[2*RATE:2*RATE+4096] = np.roll(self.echo, 500)[2*RATE:2*RATE+4096]
+        clean = cancel_echo(mic, self.reference)
+        self.assertGreater(db_ratio(mic[3*RATE:], clean[3*RATE:]), 25)
+
     def test_rejection(self):
         ref = self.reference
         repeat = np.resize(ref[:3000], len(ref))
